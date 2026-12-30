@@ -92,6 +92,8 @@ const SORTED = [
   ["a student loan", "checking", 331, { label: "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT" }, spending],
   ["a purchase paid later", "checking", 31, { label: "LOAN_PAYMENTS_BNPL", confidence: "VERY_HIGH" }, spending],
   ["an instalment that comes back", "checking", -32, { label: "LOAN_PAYMENTS_BNPL", confidence: "LOW" }, refund],
+  ["an instalment paid with a card", "card", 32, { label: "LOAN_PAYMENTS_BNPL", sides: ["financial_institution"] }, spending],
+  ["an instalment that comes back to the card", "card", -32, { label: "LOAN_PAYMENTS_BNPL", sides: ["financial_institution"] }, refund],
   ["a personal loan", "checking", 332, { label: "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT" }, debt],
   ["a loan paid out", "checking", -5000, { label: "LOAN_DISBURSEMENTS_PERSONAL", sides: ["financial_institution"] }, nothing("loan_disbursement")],
   ["wages paid ahead", "checking", -100, { label: "TRANSFER_IN_CASH_ADVANCES_AND_LOANS" }, nothing("loan_disbursement")],
@@ -103,6 +105,8 @@ const SORTED = [
   ["interest on a line of credit", "line", 52, { label: "BANK_FEES_INTEREST_CHARGE" }, ["bank_fee", "spending", "not_required"]],
   ["a purchase with a line of credit that comes back", "line", -51.5, { label: PURCHASE, sides: ["merchant"] }, refund],
   ["money into a line of credit", "line", -53, {}, debt],
+  ["interest listed in a payment for a line of credit", "line", -52, { label: "BANK_FEES_INTEREST_CHARGE" }, debt],
+  ["interest given back on a card", "card", -52, { label: "BANK_FEES_INTEREST_CHARGE" }, refund],
   ["a car paid with a line of credit", "line", 56, { label: "LOAN_PAYMENTS_CAR_PAYMENT" }, spending],
   ["money paid out of a line of credit", "line", 54, { label: TO_ACCOUNT }, sent],
   // Banks that send a transaction code
@@ -198,18 +202,22 @@ test("an instalment counts once, whatever kind of account the bank says it goes 
     // A loan shows nowhere what it has paid for, whatever its bank calls it.
     ...["auto", "mortgage", "student", "loan", "consumer", "business", "commercial", "construction", "home equity loan", "other", "", null, "a new one"]
       .map((subtype) => ["loan", subtype, [spending, spending, spending]]),
+    // An account its bank cannot name either.
+    ["other", "other", [spending, spending, spending]],
     // What is bought with a credit line, or later paid for, is on the account.
     ...["line of credit", "commercial line of credit", "home equity", "overdraft", "buy now pay later"]
       .map((subtype) => ["loan", subtype, [debt, debt, debt]]),
-    // A home is not paid for on a card. The equal amount says nothing.
-    ["credit", "credit card", [spending, spending, debt]],
+    // Neither a home nor what is paid later is paid for on a card, which has the
+    // same amount from elsewhere. PayPal Credit is what is paid later.
+    ["credit", "credit card", [spending, spending, spending]],
     ["credit", "paypal", [spending, spending, debt]],
   ];
   const pairs = kinds.flatMap(([type, subtype, expected], place) => {
     mine.share(`${type} ${subtype}`, { kind: "line", type, subtype });
     return labels.map((label, index) => {
       const amount = 400 + place * 10 + index;
-      return [payment("checking", amount, { label }), payment(`${type} ${subtype}`, -amount, { label }), expected[index]];
+      const says = { label: subtype === "credit card" ? CARD_PAYMENT : label };
+      return [payment("checking", amount, { label }), payment(`${type} ${subtype}`, -amount, says), expected[index]];
     });
   });
   await mine.sync(pairs.flatMap(([paid, arrived]) => [paid, arrived]));
@@ -262,6 +270,105 @@ test("what a loan charges counts, unless it is in instalments that do", async ()
   await mine.sync([], { removed: [paid] });
   assert.deepEqual(
     [await decided(interest), await decided(later)], Array(2).fill(["bank_fee", "spending", "not_required"]));
+});
+
+const CAR = "LOAN_PAYMENTS_CAR_PAYMENT";
+const LATER = "LOAN_PAYMENTS_BNPL";
+const INTEREST = { label: "BANK_FEES_INTEREST_CHARGE" };
+const ONCE = { all: false };
+const shoes = (amount = 160) => payment("payLater", amount, { label: PURCHASE, sides: ["merchant"] });
+const carMonth = (days = 10, label = CAR) => [
+  payment("checking", 389, { label, name: "TOYOTA FINANCIAL", date: daysAgo(days) }),
+  payment("someLoan", -389, { date: daysAgo(days) }),
+  payment("someLoan", 61, { ...INTEREST, date: daysAgo(days) }),
+];
+const say = async (bank, transaction, analyticsClass, { all = true } = {}) =>
+  world.ask(bank.user, `set_transaction_analytics_override${all ? "_group" : ""}_v1`, bank.user, (await world.row(transaction)).id, analyticsClass);
+const file = async (bank, transaction, category) => {
+  const reply = await world.call(
+    "update-expense", { expenseId: (await world.row(transaction)).id, updates: { category } }, bank.user);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+};
+
+// [what happens, accounts, payments, spending, what the user does before or after the sync]
+const BORROWED = [
+  ["the user says the car is spending", ["checking", "someLoan"], () => carMonth(), 389,
+    { after: (bank, [paid]) => say(bank, paid, "consumer_spend", ONCE) }],
+  ["for every month of the car", ["checking", "someLoan"], () => [...carMonth(40), ...carMonth()], 778,
+    { after: (bank, [paid]) => say(bank, paid, "consumer_spend") }],
+  ["the user files the car", ["checking", "someLoan"], () => carMonth(), 389,
+    { after: (bank, [paid]) => file(bank, paid, "car payment") }],
+  ["the user had written the car down", ["checking", "someLoan"], () => carMonth(), 389,
+    { before: (bank) => world.record(bank.user, 389, { merchant: "Toyota Financial", category: "car payment" }) }],
+  ["the bank names the car in one month only", ["checking", "someLoan"],
+    () => [...carMonth(40), ...carMonth(10, "LOAN_PAYMENTS_OTHER_PAYMENT")], 778],
+  ["the car is paid with a card", ["card", "someLoan"],
+    () => carMonth().map((item) => (item.account === "checking" ? { ...item, account: "card" } : item)), 389],
+  ["the lender lists principal and interest", ["checking", "someLoan"], () => [
+    payment("checking", 389, { label: CAR }), payment("someLoan", -328, {}), payment("someLoan", -61, INTEREST), payment("someLoan", 61, INTEREST),
+  ], 389],
+  ["the lender books it a week later", ["checking", "someLoan"], () => [
+    payment("checking", 389, { label: CAR, date: daysAgo(17) }), payment("someLoan", -389, {}), payment("someLoan", 61, INTEREST),
+  ], 389],
+  ["a part of the shoes is paid with a card", ["card", "payLater"], () => [
+    shoes(), payment("card", 40, { label: LATER }), payment("payLater", -40, { label: LATER }),
+  ], 160],
+  ["two parts are paid at once", ["checking", "payLater"], () => [
+    shoes(), payment("checking", 80, { label: LATER }), payment("payLater", -40, { label: LATER }), payment("payLater", -40, { label: LATER }),
+  ], 160],
+  ["the user files a part under debt payments", ["checking", "payLater"], () => [
+    payment("checking", 40, { label: LATER }), payment("payLater", -40, { label: LATER }), shoes(),
+  ], 160, { after: (bank, [part]) => file(bank, part, "debt payments") }],
+  ["the user had written the part down as one", ["checking", "payLater"], () => [
+    shoes(), payment("checking", 40, { label: LATER, name: "KLARNA" }), payment("payLater", -40, { label: LATER }),
+  ], 160, { before: (bank) => world.record(bank.user, 40, { merchant: "Klarna", category: "debt payments" }) }],
+  ["a card is paid with the same amount from elsewhere", ["checking", "card"], () => [
+    payment("checking", 50, { label: LATER, name: "KLARNA" }), payment("card", -50, { label: CARD_PAYMENT, date: daysAgo(7) }),
+  ], 50],
+  ["a credit line lists principal and interest", ["checking", "heloc"], () => [
+    payment("heloc", 5000, { label: PURCHASE, sides: ["merchant"] }), payment("heloc", 41, INTEREST),
+    payment("checking", 250, { label: MORTGAGE }), payment("heloc", -209, {}), payment("heloc", -41, INTEREST),
+  ], 5041],
+  ["a personal loan is paid with a card", ["card", "personalLoan"], () => [
+    payment("card", 210, { label: "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT" }), payment("personalLoan", -210, {}), payment("personalLoan", 33, INTEREST),
+  ], 33],
+  // Only this one, as the user said: the loan stays what it is.
+  ["the user counts one payment of a personal loan", ["checking", "personalLoan"], () => [40, 10].flatMap((days) => [
+    payment("checking", 210, { label: "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT", date: daysAgo(days) }),
+    payment("personalLoan", -210, { date: daysAgo(days) }), payment("personalLoan", 33, { ...INTEREST, date: daysAgo(days) }),
+  ]), 276, { after: (bank, [paid]) => say(bank, paid, "consumer_spend", ONCE) }],
+  ["a car payment bounces", ["checking", "someLoan"], () => [
+    ...[389, -389].map((amount, index) => payment("checking", amount, { label: CAR, date: daysAgo(10 - index * 3) })),
+    ...[-389, 389].map((amount, index) => payment("someLoan", amount, { label: CAR, date: daysAgo(10 - index * 3) })),
+  ], 0],
+];
+
+test("what is bought with borrowed money counts once, however it is paid back, listed or answered", async (t) => {
+  for (const [what, accounts, bought, expected, { before: first, after: then } = {}] of BORROWED) {
+    await t.test(what, async () => {
+      const mine = await world.connect({ accounts });
+      const items = bought();
+      await first?.(mine);
+      await mine.sync(items);
+      await then?.(mine, items);
+      assert.deepEqual(await world.totals(mine.user), { spending: expected, income: 0 });
+      // Whatever comes later: a day without news, and one with another payment.
+      await mine.sync();
+      await mine.sync([payment(accounts[0], 7, { label: PURCHASE, sides: ["merchant"], date: daysAgo(1) })]);
+      assert.deepEqual(await world.totals(mine.user), { spending: expected + 7, income: 0 });
+    });
+  }
+});
+
+test("a loan stays paid with instalments when the bank they came from is gone", async () => {
+  const from = await world.connect({ accounts: ["checking"] });
+  const lender = await world.connect({ user: from.user, accounts: ["someLoan"] });
+  const [paid, ...onLoan] = carMonth();
+  await from.sync([paid]);
+  await lender.sync(onLoan);
+  await from.disconnect();
+  await lender.sync([payment("someLoan", 60, { ...INTEREST, date: daysAgo(2) })]);
+  assert.deepEqual(await world.totals(from.user), { spending: 389, income: 0 });
 });
 
 test("transfers are matched across banks and Spaces of one user, never with somebody else's", async () => {
@@ -710,9 +817,9 @@ test("what a category says a payment is, by its key in the catalog", async () =>
     ["transfers", "in", "transfer_in"],
     ["debt payments", "out", "debt_payment"],
     ["debt payments", "out", "debt_payment", "debt"],
-    // A home or a purchase is paid for, however the user files it.
-    ["debt payments", "out", "consumer_spend", "instalment"],
-    ["debt payments", "out", "consumer_spend", "pay_later"],
+    // A home or a purchase can be filed there as well, so the bank's word stands.
+    ["debt payments", "out", null, "instalment"],
+    ["debt payments", "out", null, "pay_later"],
     ["salary", "in", "income"],
     ["refunds", "in", "refund_or_reversal"],
     ["uncategorized", "out", null],

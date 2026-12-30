@@ -101,6 +101,23 @@ const store = async (bank, item, [type, category, of, by, why], fields = {}) => 
     classification_review_state: why ? "needs_review" : "not_required", classification_review_reason: why, ...fields,
   });
 };
+/** What disconnecting a bank did before the release. */
+const cutOff = async (bank) => {
+  for (const sql of [
+    `update public.bank_connections set status = 'disabled', item_status = 'removed', removed_at = now(),
+       access_token_encrypted = null, plaid_access_token_encrypted = null where id = $1`,
+    `update public.expenses set bank_account_id = null, raw_provider_payload = null
+     where bank_account_id in (select id from public.bank_accounts where bank_connection_id = $1)`,
+    "delete from public.bank_accounts where bank_connection_id = $1",
+  ]) await world.db.query(sql, [bank.id]);
+};
+const everyDebt = async (bank) => {
+  for (const [what, account, amount, says] of EVERY_KIND_OF_DEBT) {
+    // The trigger of that time decides from what the bank says.
+    await store(bank, payment(account, amount, { name: what, ...says }),
+      [amount < 0 ? "income" : "expense", null, "unknown", "plaid_pfc_v2", null]);
+  }
+};
 const person = async (name, seed, connect = {}) => {
   const bank = typeof connect === "function" ? await connect(world) : await world.connect(connect);
   await open(bank);
@@ -218,33 +235,37 @@ before(async () => {
       shop: payment("checking", 5, { label: "FOOD_AND_DRINK_COFFEE" }),
       copy: payment("checking", 6),
       home: payment("checking", 1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
-      // On the account of the mortgage, which nothing says any more.
+      // On the account of the mortgage, which only its wallet remembers.
       arrived: payment("mortgage", -1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
+      interest: payment("mortgage", 950, { label: "BANK_FEES_INTEREST_CHARGE" }),
+      lateFee: payment("mortgage", 12, { label: "BANK_FEES_LATE_FEES" }),
     };
     await store(bank, items.fee, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
     await store(bank, items.shop, ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
     await store(bank, items.copy, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]);
     await store(bank, items.home, ["expense", "mortgage", "debt_payment", "plaid_pfc_v2", null]);
     await store(bank, items.arrived, ["income", "mortgage", "debt_payment", "plaid_pfc_v2", null]);
-    // What disconnecting did before the release.
-    for (const sql of [
-      `update public.bank_connections set status = 'disabled', item_status = 'removed', removed_at = now(),
-         access_token_encrypted = null, plaid_access_token_encrypted = null where id = $1`,
-      `update public.expenses set bank_account_id = null, raw_provider_payload = null
-       where bank_account_id in (select id from public.bank_accounts where bank_connection_id = $1)`,
-      "delete from public.bank_accounts where bank_connection_id = $1",
-    ]) await world.db.query(sql, [bank.id]);
+    await store(bank, items.interest, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
+    await store(bank, items.lateFee, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
+    await cutOff(bank);
     return { items };
   }, { accounts: ["checking", "mortgage"] });
 
-  await person("debts", async (bank) => {
-    for (const [what, account, amount, says] of EVERY_KIND_OF_DEBT) {
-      // The trigger of that time decides from what the bank says.
-      await store(bank, payment(account, amount, { name: what, ...says }),
-        [amount < 0 ? "income" : "expense", null, "unknown", "plaid_pfc_v2", null]);
-    }
-    return {};
+  await person("debts", everyDebt, everyKindOfDebt);
+  await person("old debts", async (bank) => {
+    await everyDebt(bank);
+    await cutOff(bank);
   }, everyKindOfDebt);
+
+  await person("two banks", async (bank) => {
+    const lender = await world.connect({ user: bank.user, accounts: ["payLater"] });
+    await open(lender);
+    await store(lender, payment("payLater", 160, { label: "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES", sides: M }),
+      ["expense", "clothing & shoes", "consumer_spend", "plaid_pfc_v2", null]);
+    await store(lender, payment("payLater", -40, { label: "LOAN_PAYMENTS_BNPL" }), ["income", "debt payments", "debt_payment", "plaid_pfc_v2", null]);
+    await store(bank, payment("checking", 40, { label: "LOAN_PAYMENTS_BNPL" }), ["expense", "debt payments", "debt_payment", "plaid_pfc_v2", null]);
+    return { lender };
+  });
 
   await person("broken", async (bank) => {
     const item = payment("checking", 9);
@@ -354,12 +375,25 @@ test("payments of a bank that is gone are decided where its words are left, a po
   assert.deepEqual(people.totals.gone, { spending: 5, income: 0 });
   assert.deepEqual(await world.totals(user), { spending: 1809, income: 0 });
   assert.deepEqual(decision(await world.row(items.copy)), ["unknown", "nothing", "needs_review"]);
-  assert.deepEqual(decision(await world.row(items.arrived)), ["debt_payment", "nothing", "not_required"]);
+  for (const item of [items.arrived, items.interest, items.lateFee]) {
+    assert.deepEqual(decision(await world.row(item)), ["debt_payment", "nothing", "not_required"], item.name);
+  }
 });
 
 test("a stored history with every kind of debt: each expense counts once, and nothing else does", async () => {
   assert.deepEqual(people.totals.debts, { spending: 5195, income: 2603 }, "before: what was bought with money or a card, and nothing else");
   assert.deepEqual(await world.totals(people.debts.user), EVERY_TOTAL);
+  assert.deepEqual(people.totals["old debts"], people.totals.debts);
+  assert.deepEqual(await world.totals(people["old debts"].user), EVERY_TOTAL, "also when its bank was disconnected before");
+});
+
+test("what was decided again stays so when the lender is disconnected later", async () => {
+  const { bank, user, lender } = people["two banks"];
+  // Nothing on the account of a loan counted before.
+  assert.deepEqual([people.totals["two banks"], await world.totals(user)], [{ spending: 0, income: 0 }, { spending: 160, income: 0 }]);
+  await lender.disconnect();
+  await bank.sync([payment("checking", 7, { label: "FOOD_AND_DRINK_COFFEE", date: daysAgo(1) })]);
+  assert.deepEqual(await world.totals(user), { spending: 167, income: 0 });
 });
 
 test("a shared payment keeps its split", async () => {
@@ -390,7 +424,7 @@ test("no other field of any row changed", async () => {
     "classification_reviewed_at", "classification_reviewed_by", "updated_at", "sync_revision", "import_semantic_key",
   ]);
   // The tests above changed some of them, and the entries of "books" took payments in.
-  const others = new Set([people.bill, people.broken, people.books, people.payees].map(({ user }) => user));
+  const others = new Set([people.bill, people.broken, people.books, people.payees, people["two banks"]].map(({ user }) => user));
   // What the user answered is checked above.
   const shown = ({ user_overrides: { analytics_class, classification_source, classification_review_state, ...changes }, ...row }) =>
     ({ ...row, user_overrides: changes });
@@ -425,7 +459,7 @@ test("the totals before and after are printed", async () => {
 });
 
 test("a second run and the next sync change nothing", async () => {
-  const users = [people.kinds, people.payees, people.answers, people.books, people.gone].map((one) => one.user);
+  const users = [people.kinds, people.payees, people.answers, people.books, people.gone, people["old debts"]].map((one) => one.user);
   const before = await Promise.all(users.map(all));
   for (const user of users) await world.db.query("select public.repair_bank_payments_v1($1)", [user]);
   assert.deepEqual(await Promise.all(users.map(all)), before);
