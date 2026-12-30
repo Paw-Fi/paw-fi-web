@@ -302,6 +302,10 @@ const cases = [
     () => ["Moneko Plus"], [
       ["A payment wasn’t added", "Apple Pay capture needs Moneko Plus. You can still add the payment yourself."],
     ]],
+  ["captured notifications while AI is off", { event_type: "capture_ai_off", payload: {} }, {}, () => [], [
+    ["Notification capture is paused",
+      "Moneko reads notifications with AI, and AI is turned off. You can turn it on in Settings, or add your payments yourself."],
+  ]],
   ["an import that has started", { event_type: "file_import_status", payload: { status: "processing" } }, {}, () => [], [
     ["Your file import has started", "You can close the app. Moneko will let you know when it’s done."],
   ]],

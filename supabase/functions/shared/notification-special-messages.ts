@@ -6,6 +6,7 @@ export function buildSpecialNotificationMessage(
   eventType:
     | "bank_sign_in_required"
     | "capture_plus_required"
+    | "capture_ai_off"
     | "email_import_review_expiring"
     | "invite_reminder_inviter"
     | "invite_reminder_invitee",
@@ -56,6 +57,16 @@ export function buildSpecialNotificationMessage(
         },
       };
     }
+
+    // What was sent may not have been a payment, so it does not say so.
+    case "capture_ai_off":
+      return {
+        title: t("Notification capture is paused"),
+        body: t(
+          "Moneko reads notifications with AI, and AI is turned off. You can turn it on in Settings, or add your payments yourself.",
+        ),
+        data: {},
+      };
 
     case "invite_reminder_inviter": {
       // Only what the inviter typed: never what the account behind it is called.

@@ -292,6 +292,29 @@ test("the user's word goes before AI's, whichever came first", async () => {
   assert.deepEqual(await world.totals(bank.user), { spending: 12 + 13 + 14, income: 0 });
 });
 
+test("AI is given the bank's words, never what the user has written about a payment", async () => {
+  const [renamed, noted, nameless] = [
+    from("Kiosk 1", 11), from("Kiosk 2", 12), from("Kiosk 3", 13, { merchant_name: null }),
+  ];
+  await bank.sync([renamed, noted, nameless]);
+  const edit = async (item, updates) => {
+    const reply = await world.call("update-expense", { expenseId: (await world.row(item)).id, updates }, bank.user);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  };
+  await edit(renamed, { merchant: "Dr. Novák, therapy" });
+  await edit(noted, { raw_text: "for the lawyer" });
+  await edit(nameless, { merchant: "My ex", raw_text: "alimony" });
+  await letAi(bank.user, true);
+  const told = [];
+  world.model = (body, config) => modelAnswering((transaction) => (told.push(transaction), "shopping"))(body, config);
+  assert.equal((await world.call("sort-bank-payments", {}, bank.user)).body.sorted, 3);
+  assert.deepEqual(told.map(({ description }) => description).sort(), ["Kiosk 1", "Kiosk 2", "Kiosk 3"]);
+  for (const word of ["Novák", "lawyer", "My ex", "alimony"])
+    assert.ok(!JSON.stringify(told).includes(word), word);
+  // Their own words stay on the payment.
+  assert.deepEqual([(await world.row(renamed)).merchant, (await world.row(nameless)).merchant], ["Dr. Novák, therapy", "My ex"]);
+});
+
 test("when AI fails, payments go on counting and are tried again", async () => {
   const item = from("Kiosk", 14);
   await bank.sync([item]);

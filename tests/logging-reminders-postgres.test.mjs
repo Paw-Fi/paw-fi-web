@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { queueCapturePlusRequiredNotification } from "../supabase/functions/shared/capture-plus-notification.ts";
+import {
+  queueCaptureAiOffNotification, queueCapturePlusRequiredNotification,
+} from "../supabase/functions/shared/capture-plus-notification.ts";
 import { asUser, createSpace, grantPlus, newId } from "./full-schema-postgres.mjs";
 import { DAY, HOUR, MINUTE, SECRET, START, world } from "./push-world.mjs";
 
@@ -699,6 +701,26 @@ test("a captured payment that needs Plus is explained once a week, not at every 
   assert.deepEqual(w.received(), ["ana", "ben"]);
   w.wait(DAY + MINUTE);
   await pay(ana);
+  await w.webhooks();
+  assert.deepEqual(w.received(), ["ana"]);
+});
+
+test("who has turned AI off hears once a week that captured notifications are not read", async (t) => {
+  const w = await world(t);
+  const [ana, ben] = [await w.person("ana"), await w.person("ben")];
+  const capture = (userId) => queueCaptureAiOffNotification({ supabase: w.supabase, userId });
+  // Another reason they were given lately does not hide this one.
+  await queueCapturePlusRequiredNotification({ supabase: w.supabase, userId: ana, captureSource: "android_notification" });
+  await w.webhooks();
+  w.received();
+  for (const user of [ana, ana, ben]) await capture(user);
+  w.wait(6 * DAY);
+  await capture(ana);
+  await w.webhooks();
+  assert.deepEqual(w.received(), ["ana", "ben"]);
+  assert.deepEqual([...new Set(w.last.map(({ data }) => data.event_type))], ["capture_ai_off"]);
+  w.wait(DAY + MINUTE);
+  await capture(ana);
   await w.webhooks();
   assert.deepEqual(w.received(), ["ana"]);
 });

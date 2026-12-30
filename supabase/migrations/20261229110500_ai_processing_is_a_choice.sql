@@ -52,4 +52,7 @@ $$;
 revoke all on function public.set_ai_processing_choice_v1(boolean, text) from public, anon;
 grant execute on function public.set_ai_processing_choice_v1(boolean, text) to authenticated;
 
+-- Tells whoever turned AI off that their captured notifications are not read.
+alter type public.notification_event_type add value if not exists 'capture_ai_off';
+
 commit;

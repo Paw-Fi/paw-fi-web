@@ -1803,8 +1803,11 @@ export async function handleResendInboundWebhook(
           );
         }
 
-        // Every import is read by AI.
-        if ((await readAiProcessingChoice(supabase, owner.userId)) === false) {
+        // Every import is read by AI. A long email is read in parts, and the
+        // choice counts again for each: it can change meanwhile.
+        const isAiOff = async () =>
+          (await readAiProcessingChoice(supabase, owner.userId)) === false;
+        const refuseWithoutAi = async () => {
           const unavailable = buildUnavailableEmail({
             senderEmail,
             reason: importUnavailableReasons.aiProcessingOff,
@@ -1838,7 +1841,8 @@ export async function handleResendInboundWebhook(
             ignored: true,
             reason: "AI_PROCESSING_OFF",
           });
-        }
+        };
+        if (await isAiOff()) return await refuseWithoutAi();
 
         setStage("initial_heartbeat_start");
         await heartbeatInboundEvent({
@@ -2026,6 +2030,7 @@ export async function handleResendInboundWebhook(
           attachmentIndex++
         ) {
           const attachment = supportedAttachments[attachmentIndex];
+          if (await isAiOff()) return await refuseWithoutAi();
           try {
             setStage("attachment_start", {
               attachmentIndex: attachmentIndex + 1,
@@ -2311,6 +2316,7 @@ export async function handleResendInboundWebhook(
         const fileItemCount = analyzedItems.length;
 
         if (emailBodyText) {
+          if (await isAiOff()) return await refuseWithoutAi();
           try {
             setStage("email_body_analyze_start", {
               textLength: emailBodyText.length,
@@ -3336,24 +3342,25 @@ export async function handleResendInboundWebhook(
       recovered: claim.recovered,
     });
   }
+  // Why none of several accounts imports the email, the first that applies.
+  const refusals = [
+    ["SUBSCRIPTION_REQUIRED", importUnavailableReasons.subscriptionRequired],
+    ["AI_PROCESSING_OFF", importUnavailableReasons.aiProcessingOff],
+    ["EMAIL_IMPORT_DISABLED", importUnavailableReasons.importDisabled],
+  ] as const;
   if (
     !deliveryFailed &&
     deliveryResults.length > 1 &&
     deliveryResults.every(
       (result) =>
         result.ignored === true &&
-        (result.reason === "EMAIL_IMPORT_DISABLED" ||
-          result.reason === "SUBSCRIPTION_REQUIRED"),
+        refusals.some(([reason]) => reason === result.reason),
     )
   ) {
-    const unavailable = buildUnavailableEmail({
-      senderEmail,
-      reason: deliveryResults.some(
-        (result) => result.reason === "SUBSCRIPTION_REQUIRED",
-      )
-        ? importUnavailableReasons.subscriptionRequired
-        : importUnavailableReasons.importDisabled,
-    });
+    const [, reason] = refusals.find(([reason]) =>
+      deliveryResults.some((result) => result.reason === reason),
+    )!;
+    const unavailable = buildUnavailableEmail({ senderEmail, reason });
     await sendInboundEmail({
       to: senderEmail,
       from: EMAIL_FROM,

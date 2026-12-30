@@ -25,54 +25,73 @@ export function bankPaymentForAi(payee: Payee): CategoryEvidence {
 const LONGEST_SHOP_NUMBER = 4;
 
 /**
- * Accounts, cards, references, phone numbers and email addresses become "…".
- * They can belong to a person and never name a shop. Short numbers stay: they
- * can be part of a name (7-Eleven) or number a branch.
+ * Accounts, cards, references, phone numbers and addresses with an "@" become
+ * "…". They can belong to a person and never name a shop. Short numbers stay:
+ * they can be part of a name (7-Eleven) or number a branch.
  */
 export function withoutPersonalNumbers(text: string): string {
+  const characters = [...withoutAddresses(text)];
   let result = "";
-  // Digits with single separators between them are one number, like an IBAN.
-  let number = "";
-  const close = () => {
-    const digits = [...number].filter(isDigit).length;
-    result += digits > LONGEST_SHOP_NUMBER ? "…" : number;
-    number = "";
-  };
-  const characters = [...withoutEmailAddresses(text)];
-  characters.forEach((character, index) => {
-    const joins =
-      number !== "" &&
-      isSeparator(character) &&
-      isDigit(characters[index + 1] ?? "");
-    if (isDigit(character) || joins) {
-      number += character;
-      return;
+  let index = 0;
+  while (index < characters.length) {
+    if (!DIGITS.has(characters[index])) {
+      result += characters[index++];
+      continue;
     }
-    close();
-    result += character;
-  });
-  close();
+    // Only a letter ends a number: banks write one with any spaces and signs
+    // in it, like an IBAN, a phone number, or a day with its time.
+    let end = index;
+    let digits = 0;
+    for (let i = index; i < characters.length; i++) {
+      if (DIGITS.has(characters[i])) {
+        digits++;
+        end = i + 1;
+      } else if (isLetter(characters[i])) break;
+    }
+    result +=
+      digits > LONGEST_SHOP_NUMBER
+        ? "…"
+        : characters.slice(index, end).join("");
+    index = end;
+  }
   return result.trim();
 }
 
-function withoutEmailAddresses(text: string): string {
-  return text
-    .split(" ")
-    .map((word) => {
-      const at = word.indexOf("@");
-      return at > 0 && word.indexOf(".", at) > at + 1 ? "…" : word;
-    })
-    .join(" ");
+/** Email addresses, and payment addresses like name@bank. */
+function withoutAddresses(text: string): string {
+  let result = "";
+  let word = "";
+  const close = () => {
+    const at = word.indexOf("@");
+    result += at > 0 && at < word.length - 1 ? "…" : word;
+    word = "";
+  };
+  for (const character of text) {
+    if (character.trim() && !ADDRESS_ENDS.includes(character)) {
+      word += character;
+      continue;
+    }
+    close();
+    result += character;
+  }
+  close();
+  return result;
 }
 
-/** The zero of each script a bank may write numbers in; its nine follow it. */
-const ZEROS = ["0", "٠", "۰", "०", "๐", "０"].map((zero) => zero.codePointAt(0)!);
+const ADDRESS_ENDS = "/\\|*,;:<>()[]";
 
-function isDigit(character: string): boolean {
-  const code = character.codePointAt(0) ?? -1;
-  return ZEROS.some((zero) => code >= zero && code <= zero + 9);
-}
+/** The digits of every script. */
+const DIGITS = new Set(
+  Intl.supportedValuesOf("numberingSystem").flatMap((system) => [
+    ...new Intl.NumberFormat(`en-u-nu-${system}`, {
+      useGrouping: false,
+    }).format(9876543210),
+  ]),
+);
 
-function isSeparator(character: string): boolean {
-  return [" ", "-", ".", "/"].includes(character);
+const words = new Intl.Segmenter("und", { granularity: "word" });
+
+function isLetter(character: string): boolean {
+  const [segment] = words.segment(character);
+  return segment.isWordLike === true;
 }

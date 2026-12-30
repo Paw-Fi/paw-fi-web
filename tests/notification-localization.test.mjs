@@ -660,6 +660,7 @@ function deliveryHarness(
 for (
   const eventType of [
     "capture_plus_required",
+    "capture_ai_off",
     "settlement_completed",
     "log_expense_reminder",
     "bank_sign_in_required",

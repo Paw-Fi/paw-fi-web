@@ -54,7 +54,10 @@ import {
   jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
-import { queueCapturePlusRequiredNotification } from "../shared/capture-plus-notification.ts";
+import {
+  queueCaptureAiOffNotification,
+  queueCapturePlusRequiredNotification,
+} from "../shared/capture-plus-notification.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import {
   createVertexGenerativeAI,
@@ -787,11 +790,6 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
       return respond(jsonSubscriptionRequired("wallet capture"), 403);
     }
 
-    setStage("ai_choice");
-    if ((await aiChoiceRead) === false) {
-      return respond(aiProcessingOffBody(), 403);
-    }
-
     setStage("contact_context");
     const contact = await contactRead;
     if (contact?.wallet_capture_enabled === false) {
@@ -799,6 +797,20 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
         { success: false, error: "Wallet capture is disabled" },
         403,
       );
+    }
+
+    setStage("ai_choice");
+    if ((await aiChoiceRead) === false) {
+      // The phone gives this notification up without a word.
+      try {
+        await queueCaptureAiOffNotification({ supabase, userId });
+      } catch (notificationError) {
+        console.warn(
+          "[classify-notification-capture] Failed to queue AI-off notification",
+          notificationError,
+        );
+      }
+      return respond(aiProcessingOffBody(), 403);
     }
 
     if (rawHouseholdId && !requestedHouseholdId) {

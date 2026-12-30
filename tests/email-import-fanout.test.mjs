@@ -195,8 +195,9 @@ function harness(options = {}) {
           };
         }
         if (table === "ai_processing_choices") {
+          const isOff = (options.aiOff ?? []).includes(id) || receivedDays.length >= options.aiOffAfterParts;
           return {
-            data: (options.aiOff ?? []).includes(id) ? { is_allowed: false } : null,
+            data: isOff ? { is_allowed: false } : null,
             error: null,
           };
         }
@@ -683,6 +684,34 @@ test("an account that turned AI off gets nothing read by AI, and is told why", a
   assert.deepEqual([alone.receivedDays, alone.saves], [[], []], "nothing was read");
   assert.deepEqual(alone.unavailableEmails.map(({ reason }) => reason), ["ai_off"]);
   assert.deepEqual(alone.emails.map((email) => email.recipientUserId), [userB]);
+});
+
+test("when none of several accounts can import, one email says why", async () => {
+  for (const [options, reason] of [
+    [{ aiOff: [userA, userB] }, "ai_off"],
+    [{ aiOff: [userA], disabledUsers: [userB] }, "ai_off"],
+    [{ aiOff: [userA], freeUsers: [userB] }, "plus"],
+    [{ disabledUsers: [userA, userB] }, "disabled"],
+  ]) {
+    const app = harness(options);
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.deepEqual([app.receivedDays, app.saves], [[], []]);
+    assert.deepEqual(app.unavailableEmails.map((email) => email.reason).at(-1), reason);
+    assert.equal(app.emails.length, 1, reason);
+  }
+});
+
+test("turning AI off while a long email is read stops the rest, and nothing is half imported", async () => {
+  // Two files, then the text of the email.
+  const files = ["1.pdf", "2.pdf"].map((filename) => ({ filename, items: [{ ...transaction }] }));
+  for (const parts of [1, 2]) {
+    const app = harness({ recipients: [userA], files, aiOffAfterParts: parts });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.equal(app.receivedDays.length, parts, "the next part was not read");
+    assert.deepEqual(app.saves, []);
+    assert.deepEqual([app.events[0].status, app.events[0].error_text], ["ignored", "AI_PROCESSING_OFF"]);
+    assert.deepEqual(app.unavailableEmails.map(({ reason }) => reason), ["ai_off"]);
+  }
 });
 
 test("free and disabled accounts cannot receive another account's Plus access", async () => {

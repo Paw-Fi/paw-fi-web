@@ -352,6 +352,7 @@ function compose(
 
     case "bank_sign_in_required":
     case "capture_plus_required":
+    case "capture_ai_off":
     case "email_import_review_expiring":
     case "invite_reminder_inviter":
     case "invite_reminder_invitee":

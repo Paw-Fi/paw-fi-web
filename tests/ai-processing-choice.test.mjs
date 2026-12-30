@@ -160,11 +160,23 @@ test("numbers that can belong to a person are left out, in every script; names o
     ["振込 ０１２３４５６７ ヤマダ", "振込 … ヤマダ"],
     ["भुगतान ९८७६५४३२१०", "भुगतान …"],
     ["REF#2026-12-01/99812", "REF#…"],
+    // However a bank groups them, also with a day, a time or an amount
+    ["ACC 1234  5678  9012 3456", "ACC …"],
+    ["A/C 12_34_56_78 J SMITH", "A/C … J SMITH"],
+    ["tel 416–555–0199", "tel …"],
+    ["টাকা ১২৩৪৫৬৭৮ রহিম", "টাকা … রহিম"],
+    ["POS 03/12 14:22 USD 45.00 ACME", "POS … USD 45.00 ACME"],
+    ["AMZN 1.234,56 EUR", "AMZN … EUR"],
+    // Payment addresses
+    ["UPI/jane.doe@okaxis/Rent", "UPI/…/Rent"],
+    ["PIX (ana@banco) aluguel", "PIX (…) aluguel"],
     // Shops
     ["7-ELEVEN 2241", "7-ELEVEN 2241"],
     ["SYNTHETIC BAKERY 0412", "SYNTHETIC BAKERY 0412"],
     ["Rossmann 24/7", "Rossmann 24/7"],
     ["Kaufland @ Mall", "Kaufland @ Mall"],
+    ["1-800-FLOWERS", "1-800-FLOWERS"],
+    ["三菱 七十七銀行", "三菱 七十七銀行"],
     ["نادي النور", "نادي النور"],
     ["", ""],
   ]) assert.equal(withoutPersonalNumbers(text), sent, text);

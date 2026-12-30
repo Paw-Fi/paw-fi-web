@@ -188,8 +188,9 @@ as $$
 $$;
 
 -- What the bank gave no category, or did not explain, one row per payee, the
--- latest first. Once a payee is sorted, its next payments follow by themselves
--- (settle_bank_transactions_v1).
+-- latest first, in the bank's own words: what the user has written about a
+-- payment is not for AI. Once a payee is sorted, its next payments follow by
+-- themselves (settle_bank_transactions_v1).
 create function public.get_unsorted_bank_payments_v1(p_user_id uuid, p_limit integer)
 returns table (
   expense_ids uuid[],
@@ -204,7 +205,9 @@ stable
 set search_path = ''
 as $$
   with unsorted as (
-    select e.*, coalesce(public.bank_payee_key_v1(e), e.id::text) as payee
+    select e.*, coalesce(public.bank_payee_key_v1(e), e.id::text) as payee,
+      coalesce(e.provider_fields ->> 'merchant', case when not e.user_overrides ? 'merchant' then e.merchant end) as bank_merchant,
+      coalesce(e.provider_fields ->> 'raw_text', case when not e.user_overrides ? 'raw_text' then e.raw_text end) as bank_text
     from public.expenses e
     where e.user_id = p_user_id
       and e.provider is not null
@@ -229,8 +232,8 @@ as $$
   select array_agg(unsorted.id order by unsorted.date desc, unsorted.id),
     unsorted.household_id,
     case unsorted.analytics_direction when 'in' then 'income' else 'expense' end,
-    (array_agg(unsorted.merchant order by unsorted.date desc, unsorted.id))[1],
-    (array_agg(unsorted.raw_text order by unsorted.date desc, unsorted.id))[1],
+    (array_agg(unsorted.bank_merchant order by unsorted.date desc, unsorted.id))[1],
+    (array_agg(unsorted.bank_text order by unsorted.date desc, unsorted.id))[1],
     (array_agg(unsorted.currency order by unsorted.date desc, unsorted.id))[1]
   from unsorted
   group by unsorted.household_id, unsorted.analytics_direction, unsorted.payee

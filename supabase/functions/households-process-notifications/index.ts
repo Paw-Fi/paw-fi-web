@@ -510,6 +510,7 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           case "file_import_status":
           case "bank_sign_in_required":
           case "capture_plus_required":
+          case "capture_ai_off":
           case "email_import_review_expiring":
           case "expense_added":
           case "expense_edited":

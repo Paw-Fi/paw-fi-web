@@ -87,7 +87,7 @@ const schedule = {
 };
 async function handlerFixture(options = {}) {
   let handler;
-  const writes = [], requests = [], reports = [], metrics = [];
+  const writes = [], requests = [], reports = [], metrics = [], notices = [];
   const client = {
     from(table) {
       let patch;
@@ -315,6 +315,10 @@ async function handlerFixture(options = {}) {
     },
     "capture-plus-notification.ts": {
       queueCapturePlusRequiredNotification: async () => {},
+      queueCaptureAiOffNotification: async ({ userId }) => {
+        notices.push(userId);
+        if (options.noticeFails) throw new Error("no notice");
+      },
     },
     "vertex-ai-chat.ts": {
       createVertexGenerativeAI: () => ({}),
@@ -399,6 +403,7 @@ async function handlerFixture(options = {}) {
     requests,
     reports,
     metrics,
+    notices,
   };
 }
 
@@ -426,6 +431,15 @@ test("with AI turned off a notification is not read, and nothing is claimed or s
   });
   assert.deepEqual([result.status, result.body.code], [403, "AI_PROCESSING_OFF"]);
   assert.deepEqual([result.writes, result.requests], [[], []]);
+  // The phone gives the notification up, so the user is told.
+  assert.equal(result.notices.length, 1);
+});
+
+test("a failed notice does not change the answer, and with capture switched off there is none", async () => {
+  const failed = await handlerFixture({ aiOff: true, noticeFails: true });
+  assert.deepEqual([failed.status, failed.body.code, failed.reports], [403, "AI_PROCESSING_OFF", []]);
+  const off = await handlerFixture({ aiOff: true, walletCaptureEnabled: false });
+  assert.deepEqual([off.status, off.body.error, off.notices], [403, "Wallet capture is disabled", []]);
 });
 
 test("notification HTTP handler preserves a shared schedule allocation at the actual amount", async () => {
