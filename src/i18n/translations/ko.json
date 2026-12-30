@@ -9522,7 +9522,7 @@
   "privacy-policy.complete_data_deletion": "데이터 완전 삭제",
   "privacy-policy.contact_information_such_as_name_and_email": "연락처 정보(성명, 이메일 주소 등)",
   "privacy-policy.cookie_policy": "쿠키 정책",
-  "privacy-policy.create_your_year_in_review_once_a_year": "1년에 한 번 귀하의 한 해 돌아보기를 만들고, 준비되면 이메일로 안내(이메일에는 금액이 포함되지 않으며 언제든지 수신을 거부할 수 있습니다)",
+  "privacy-policy.create_your_year_in_review_once_a_year": "1년에 한 번 귀하의 한 해 돌아보기를 만들고, 준비되면 이메일로 안내(이메일에는 총지출 등 일부 금액이 표시되며 언제든지 수신을 거부할 수 있습니다)",
   "privacy-policy.csv_format_exports_for_compatibility_with_other": "Excel(XLSX) 내보내기와 영수증 이미지 ZIP 압축 파일",
   "privacy-policy.data_export": "데이터 내보내기",
   "privacy-policy.data_location": "데이터 위치",

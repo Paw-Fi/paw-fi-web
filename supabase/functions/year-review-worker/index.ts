@@ -8,17 +8,20 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateInternalSecret } from "../shared/auth.ts";
 import { reportEdgeFunctionError, withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { isUuid } from "../shared/edge-error-request-scope.ts";
-import { sendEmail } from "../shared/email-service.ts";
+import { type EmailOptions, sendEmail } from "../shared/email-service.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 import { YEAR_REVIEW_PICTURE, yearReviewEmail } from "../shared/year-review/email.ts";
 import { yearReviewLink, yearReviewUnsubscribePage } from "../shared/year-review/links.ts";
+import type { YearReport } from "../shared/year-review/report.ts";
 import { callDatabase, type Database, makeReport } from "../shared/year-review/store.ts";
 
 const FUNCTION_NAME = "year-review-worker";
 /** Reports at the same time. */
 const PARALLEL = 4;
-/** After this many bad answers in a row the rest waits for the next call. */
+/** After this many in a row that did not leave, the rest waits for the next call. */
 const BAD_IN_A_ROW = 3;
+
+type Outcome = "sent" | "skipped" | "retry" | "failed";
 
 interface ClaimedReport {
   user_id: string;
@@ -112,42 +115,67 @@ async function giveBack(db: Database, year: number, claims: ClaimedEmail[]) {
   if (error) throw error;
 }
 
-async function sendOne(
-  db: Database,
-  year: number,
-  claim: ClaimedEmail,
-): Promise<"sent" | "skipped" | "retry" | "failed"> {
-  // Asked again right before it leaves: minutes may have passed since the claim.
-  const { data: user, error } = await db.from("users")
-    .select("unsubscribed_from_newsletter").eq("id", claim.user_id).maybeSingle();
-  if (error) throw error;
-  const isWanted = user && !user.unsubscribed_from_newsletter;
-  const result = isWanted ? await sendEmail(announcement(year, claim)) : null;
-  const outcome = !result ? "skipped" : result.success
-    ? "sent"
-    // Only this answer is about the address. Everything else (a wrong key, a
-    // limit, a server error, no answer) can be different next time.
-    : result.providerStatus === 422
-    ? "failed"
-    : "retry";
+async function sendOne(db: Database, year: number, claim: ClaimedEmail): Promise<Outcome> {
+  const { outcome, id = null, error = null } = await trySending(db, year, claim);
   await callDatabase(db, "year_review_finish_email_v1", {
     p_user_id: claim.user_id,
     p_year: year,
     p_outcome: outcome,
-    p_provider_id: result?.success ? result.id ?? null : null,
-    // Not the provider's message: it can quote the address.
-    p_error: result && !result.success ? `http_${result.providerStatus ?? "none"}` : null,
+    p_provider_id: id,
+    p_error: error,
   });
   return outcome;
 }
 
-function announcement(year: number, claim: ClaimedEmail): Parameters<typeof sendEmail>[0] {
+async function trySending(
+  db: Database,
+  year: number,
+  claim: ClaimedEmail,
+): Promise<{ outcome: Outcome; id?: string; error?: string }> {
+  let email: EmailOptions | null;
+  try {
+    // From today's records: the review shows the same figures when it is opened.
+    const report = await makeReport(db, claim.user_id, year);
+    // Asked again right before it leaves: minutes may have passed since the claim.
+    const { data: user, error } = await db.from("users")
+      .select("unsubscribed_from_newsletter").eq("id", claim.user_id).maybeSingle();
+    if (error) throw error;
+    const isWanted = user && !user.unsubscribed_from_newsletter;
+    email = isWanted && report ? announcement(report, claim) : null;
+  } catch (error) {
+    // One account must not hold up the others. It is tried again later.
+    await reportEdgeFunctionError({
+      functionName: FUNCTION_NAME,
+      error,
+      code: "YEAR_REVIEW_EMAIL_NOT_MADE",
+      phase: "send",
+      recovery: "retrying",
+      persistence: "not_persisted",
+      userId: claim.user_id,
+    });
+    return { outcome: "retry", error: codeOf(error) };
+  }
+  if (!email) return { outcome: "skipped" };
+
+  const result = await sendEmail(email);
+  if (result.success) return { outcome: "sent", id: result.id };
+  return {
+    // Only this answer is about the address. Everything else (a wrong key, a
+    // limit, a server error, no answer) can be different next time.
+    outcome: result.providerStatus === 422 ? "failed" : "retry",
+    // Not the provider's message: it can quote the address.
+    error: `http_${result.providerStatus ?? "none"}`,
+  };
+}
+
+function announcement(report: YearReport, claim: ClaimedEmail): EmailOptions {
+  const { year } = report;
   const oneClick = new URL("/functions/v1/year-review-unsubscribe", Deno.env.get("SUPABASE_URL"));
   oneClick.searchParams.set("token", claim.unsubscribe_token);
   return {
     to: claim.email,
     ...yearReviewEmail({
-      year,
+      report,
       language: claim.language,
       link: yearReviewLink(year, claim.language),
       unsubscribeLink: yearReviewUnsubscribePage(claim.unsubscribe_token),
@@ -188,7 +216,7 @@ export async function runTest(
   const [claim] = recipient;
   if (!claim) return { error: "NO_CONFIRMED_EMAIL" };
   const result = await sendEmail({
-    ...announcement(year, { ...claim, language: language ?? claim.language }),
+    ...announcement(report, { ...claim, language: language ?? claim.language }),
     idempotencyKey: `year-in-review-test/${crypto.randomUUID()}`,
   });
   return {
@@ -204,7 +232,7 @@ export async function runTest(
 
 /** Never the message: it can quote what someone recorded. */
 const codeOf = (error: unknown): string =>
-  String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? "unknown");
+  String((error as { code?: unknown } | null)?.code || (error as Error | null)?.name || "unknown");
 
 if (import.meta.main) {
   Deno.serve(withEdgeErrorReporting(FUNCTION_NAME, async (req) => {

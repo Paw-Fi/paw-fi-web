@@ -9,7 +9,7 @@ import { hybridSupabase, runOnPostgres } from "./e2e-harness.mjs";
 import { asUser, createSpace, fullSchema, newId } from "./full-schema-postgres.mjs";
 import { loadModule, SUPABASE_JS } from "./verify-harness.mjs";
 import {
-  addEntry, addPerson, addRates, addSeries, addWallet, asService, cents, confirm, day, EATING_OUT, facts, fullYear, GROCERIES,
+  addALittle, addEntry, addPerson, addRates, addSeries, addWallet, asService, cents, confirm, day, EATING_OUT, facts, fullYear, GROCERIES,
   makeRefund, NOW, rpc, savePockets, split,
 } from "./year-in-review-fixture.mjs";
 
@@ -919,7 +919,7 @@ test("the daily limit holds across calls", async (t) => {
   assert.deepEqual([await claim(NOW), await claim("2027-01-01T09:05:00Z"), await claim("2027-01-01T09:09:00Z")], [2, 1, 0]);
 });
 
-/** Everyone gets a ready report and the run is on. The database's own clock decides who is due. */
+/** The emails of these people are due. */
 async function sendNow(w, people) {
   const { db } = w;
   const claims = [];
@@ -934,10 +934,12 @@ async function sendNow(w, people) {
 const statuses = async (db) => (await db.query("select status, count(*)::int as n from public.year_review_emails group by 1 order by 1")).rows
   .map((row) => `${row.status} ${row.n}`);
 
-test("the worker sends localized emails without private figures, and asks for the opt-out right before", async (t) => {
-  const w = await world(t);
+test("the worker sends localized emails with figures of the review, and asks for the opt-out right before", async (t) => {
+  const sessions = {};
+  const w = await world(t, sessions);
   const { db } = w;
-  const [german, optedOut] = [await addPerson(db, "Kim Private", { language: "de" }), await addPerson(db, "Lou")];
+  const { robin: german, alex: optedOut } = await fullYear(db, { isRentConfirmed: true });
+  await db.query("update public.user_contacts set preferred_language = 'de' where user_id = $1", [german]);
   const [claim] = await sendNow(w, [german, optedOut]);
   await db.query("create function public.opt_out_late() returns trigger language plpgsql as $$ begin update public.users set unsubscribed_from_newsletter = true where id = new.user_id; return null; end $$");
   await db.query(`create trigger opt_out_late after update on public.year_review_emails for each row when (new.user_id = '${optedOut}' and new.status = 'sending') execute function public.opt_out_late()`);
@@ -950,18 +952,21 @@ test("the worker sends localized emails without private figures, and asks for th
   assert.equal(mail.key, `year-in-review/2026/${german}`);
   assert.equal(mail.headers["List-Unsubscribe"], `<http://local/functions/v1/year-review-unsubscribe?token=${claim.unsubscribe_token}>`);
   assert.equal(mail.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
-  for (const secret of ["Kim", german, "€", mail.to]) {
+  assert(mail.text.includes("https://dashboard.moneko.io/year-in-review/2026?from=email&lang=de"));
+  assert(mail.text.includes(`https://moneko.io/unsubscribe?token=${claim.unsubscribe_token}`));
+  assert(mail.html.includes(`cid:${mail.attachments[0].content_id}`), "the picture is in the email itself");
+
+  // Whoever opens the review finds these figures there.
+  sessions.german = german;
+  await control(db, "reports_enabled = true, visible_percent = 100");
+  const { report } = (await w.review({ year: YEAR, action: "read" }, { token: "german" })).body.data;
+  const { total, categories } = sceneOf(report, "top_category", "personal");
+  const euros = (amount) => `${Math.round(amount / 100).toLocaleString("de")}\u00a0€`;
+  assert(mail.text.includes(`Deine Ausgaben in Persönlich: ${euros(total)}\nMiete: ${euros(categories[0].cents)}\n`), mail.text);
+  // Nobody else, no shop and no single purchase.
+  for (const secret of ["Robin", "Alex", "Trattoria", "Seaside hotel", "Employer", "Energy", german, mail.to]) {
     assert(!(mail.subject + mail.html + mail.text).includes(secret), `${secret} is in the email`);
   }
-  // One button, and the picture leads to the same place.
-  const review = "https://dashboard.moneko.io/year-in-review/2026?from=email&lang=de";
-  const links = [...mail.html.matchAll(/ href="([^"]+)"/g)].map((match) => match[1].replaceAll("&amp;", "&"));
-  assert.deepEqual(links, [review, review, `https://moneko.io/unsubscribe?token=${claim.unsubscribe_token}`]);
-  assert(mail.text.includes(review));
-  // The picture is in the email itself, so nothing is loaded from anywhere.
-  const [picture] = mail.attachments;
-  assert.deepEqual([...mail.html.matchAll(/ src="([^"]+)"/g)].map((match) => match[1]), [`cid:${picture.content_id}`]);
-  assert.equal(Buffer.from(picture.content, "base64").subarray(1, 4).toString(), "PNG");
 
   const opened = await w.unsubscribe(null, { method: "GET", query: `?token=${claim.unsubscribe_token}` });
   assert.equal(opened.status, 303, "opening the address alone changes nothing");
@@ -973,11 +978,34 @@ test("the worker sends localized emails without private figures, and asks for th
   assert.equal(await isOut(), true);
 });
 
+test("one account whose email cannot be made is tried again and does not hold up the others; one without a report gets none", async (t) => {
+  const w = await world(t);
+  const { db } = w;
+  const [broken, empty, fine] = [await addPerson(db, "Kim"), await addPerson(db, "Lou"), await addPerson(db, "Robin")];
+  await addALittle(db, broken);
+  await addALittle(db, fine);
+  await sendNow(w, [broken, empty, fine]);
+  w.meanwhile = async ({ name, args }) => {
+    if (name === "year_review_facts_v1" && args.p_user_id === broken) throw new Error("€12 at the Trattoria");
+  };
+  const send = async () => (await w.worker({ action: "send", year: YEAR }, { internal: INTERNAL })).body;
+  assert.deepEqual(await send(), { claimed: 3, sent: 1, skipped: 1, retry: 1, failed: 0 });
+  assert.deepEqual(w.reports, ["YEAR_REVIEW_EMAIL_NOT_MADE"]);
+  const { rows: [row] } = await db.query("select status, last_error from public.year_review_emails where user_id = $1", [broken]);
+  assert.deepEqual(row, { status: "retry", last_error: "unknown" }, "never the message");
+
+  w.meanwhile = null;
+  await db.query("update public.year_review_emails set next_attempt_at = now() where status = 'retry'");
+  assert.deepEqual(await send(), { claimed: 1, sent: 1, skipped: 0, retry: 0, failed: 0 });
+  assert.deepEqual(w.mails.map((mail) => mail.key), [fine, broken].map((user) => `year-in-review/${YEAR}/${user}`));
+});
+
 test("a provider that does not answer is asked again later; one that refuses the email itself stops the run", async (t) => {
   const w = await world(t);
   const { db } = w;
   const people = [];
   for (let i = 0; i < 6; i += 1) people.push(await addPerson(db, `Person ${i}`));
+  for (const user of people) await addALittle(db, user);
   await sendNow(w, people);
   w.answers = Array(9).fill("none"); // Three tries for each of three emails.
   const first = (await w.worker({ action: "send", year: YEAR }, { internal: INTERNAL })).body;
@@ -998,8 +1026,10 @@ test("after a stop those who were not tried yet are told later, and the refused 
   const w = await world(t);
   const { db } = w;
   for (let i = 0; i < 5; i += 1) {
+    const user = await addPerson(db, `Person ${i}`);
+    await addALittle(db, user);
     await db.query(`insert into public.year_review_reports(user_id, year, status, report, source_digest, places_key, built_at)
-      values ($1, $2, 'ready', '{}', 'x', 'x', now())`, [await addPerson(db, `Person ${i}`), YEAR]);
+      values ($1, $2, 'ready', '{}', 'x', 'x', now())`, [user, YEAR]);
   }
   const switchOn = () => control(db, "reports_enabled = true, visible_percent = 100, email_enabled = true, email_percent = 100");
   const send = async () => (await w.worker({ action: "send", year: YEAR }, { internal: INTERNAL })).body;

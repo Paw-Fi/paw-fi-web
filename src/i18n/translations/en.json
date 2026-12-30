@@ -9522,7 +9522,7 @@
   "privacy-policy.complete_data_deletion": "Complete Data Deletion",
   "privacy-policy.contact_information_such_as_name_and_email": "Contact information (such as name and email address)",
   "privacy-policy.cookie_policy": "Cookie Policy",
-  "privacy-policy.create_your_year_in_review_once_a_year": "Create your personal year in review once a year and email you when it is ready (the email contains none of your amounts, and you can unsubscribe at any time)",
+  "privacy-policy.create_your_year_in_review_once_a_year": "Create your personal year in review once a year and email you when it is ready (the email shows some of your amounts, such as your total spending, and you can unsubscribe at any time)",
   "privacy-policy.csv_format_exports_for_compatibility_with_other": "Excel (XLSX) exports and a ZIP archive of your receipt images",
   "privacy-policy.data_export": "Data Export",
   "privacy-policy.data_location": "Data Location",
