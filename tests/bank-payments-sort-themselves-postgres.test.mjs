@@ -725,6 +725,21 @@ test("what users record themselves counts as it always did", async () => {
   assert.deepEqual(await world.totals(user), { spending: 50, income: 500 });
 });
 
+test("one place decides what a payment counts as, and nothing of the old one is back", async () => {
+  const old = [
+    "classify_plaid_transaction_v1", "set_expense_classification_review_v1", "apply_correlated_plaid_classification_v1",
+    "persist_expense_classification_override_v1", "finalize_posted_user_override_v1", "plaid_update_keeps_classification_v1",
+    "apply_plaid_sync_batch_v1", "apply_plaid_sync_batch_v2_legacy",
+  ];
+  assert.deepEqual(await rows(
+    world.db, "select proname from pg_proc where pronamespace = 'public'::regnamespace and proname = any($1)", [old]), []);
+  const deciders = await rows(
+    world.db,
+    `select t.tgname as name from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+    where t.tgrelid = 'public.expenses'::regclass and not t.tgisinternal and p.prosrc ~ 'new\\.(analytics|classification)_[a-z_]+ *:='`);
+  assert.deepEqual(deciders.map(({ name }) => name), ["set_expense_analytics_classification_v1"]);
+});
+
 test("only the server can settle payments, and nobody reads the answers", async () => {
   const rights = await rows(
     world.db,

@@ -11,95 +11,6 @@ const migrationUrl = new URL(
 );
 
 Deno.test(
-  "Plaid batch applies transaction patches and cursor atomically",
-  async () => {
-    const sql = await Deno.readTextFile(migrationUrl);
-    const functionStart = sql.indexOf(
-      "function public.apply_plaid_sync_batch_v1",
-    );
-    const functionEnd = sql.indexOf("revoke all on function", functionStart);
-    assert(functionStart >= 0 && functionEnd > functionStart);
-    const body = sql.slice(functionStart, functionEnd);
-
-    assertStringIncludes(body, "insert into public.expenses");
-    assertStringIncludes(body, "update public.expenses e");
-    assertStringIncludes(body, "deleted_reason = 'provider_removed'");
-    assertStringIncludes(body, "update public.bank_connections");
-    assertStringIncludes(body, "cursor = p_next_cursor");
-    assertStringIncludes(body, "insert into public.plaid_sync_events");
-    assertStringIncludes(body, "Plaid batch update target changed");
-    assertStringIncludes(body, "lock_token = p_lock_token");
-    assertStringIncludes(body, "locked_until > v_now");
-  },
-);
-
-Deno.test(
-  "Plaid sync transfer reconciliation contract is fully scoped and side-aware",
-  async () => {
-    const sql = await Deno.readTextFile(migrationUrl);
-    const functionStart = sql.indexOf(
-      "function public.apply_plaid_sync_batch_v1",
-    );
-    const reconciliationStart = sql.indexOf(
-      "with transfer_candidates as (",
-      functionStart,
-    );
-    const reconciliationEnd = sql.indexOf(
-      "update public.bank_accounts",
-      reconciliationStart,
-    );
-    assert(
-      functionStart >= 0 &&
-        reconciliationStart > functionStart &&
-        reconciliationEnd > reconciliationStart,
-    );
-    const body = sql.slice(reconciliationStart, reconciliationEnd);
-
-    for (
-      const predicate of [
-        "e.user_id = p_user_id",
-        "m.user_id = e.user_id",
-        "e.provider = 'plaid'",
-        "m.provider = 'plaid'",
-        "e.deleted_at is null",
-        "m.deleted_at is null",
-        "e.analytics_is_final",
-        "m.analytics_is_final",
-        "e.bank_account_id = any(coalesce(p_processed_bank_account_ids",
-        "m.bank_account_id = any(coalesce(p_processed_bank_account_ids",
-        "m.bank_account_id is distinct from e.bank_account_id",
-        "e.household_id is not distinct from v_connection.household_id",
-        "m.household_id is not distinct from v_connection.household_id",
-        "upper(coalesce(m.currency, '')) = upper(coalesce(e.currency, ''))",
-        "abs(m.amount_cents) = abs(e.amount_cents)",
-        "m.type is distinct from e.type",
-        "abs(m.date - e.date) <= 3",
-        "e.classification_source <> 'user_override'",
-        "m.classification_source <> 'user_override'",
-      ]
-    ) {
-      assertStringIncludes(body, predicate);
-    }
-
-    assertStringIncludes(body, "union");
-    assertStringIncludes(body, "analytics_class = 'unknown'");
-    assertStringIncludes(body, "analytics_direction = 'none'");
-    assertStringIncludes(body, "analytics_spending_multiplier = 0");
-    assertStringIncludes(body, "analytics_counts_toward_income = false");
-    assertStringIncludes(
-      body,
-      "classification_source = 'plaid_possible_transfer'",
-    );
-    assertStringIncludes(body, "classification_review_state = 'needs_review'");
-    assertStringIncludes(
-      body,
-      "classification_review_reason = 'possible_transfer_match'",
-    );
-    assertStringIncludes(body, "updated_at = v_now");
-  },
-);
-
-Deno.test(
   "Plaid transfer suggestions never inspect merchant text",
   async () => {
     const sql = await Deno.readTextFile(migrationUrl);
@@ -202,13 +113,4 @@ Deno.test("balances-only household rows are totals only", async () => {
     assertStringIncludes(body, "e.privacy_scope = 'balances_only'");
   }
   assertStringIncludes(analyticsMigration, "privacy_scope = 'full'");
-});
-
-Deno.test("Plaid review handles structured signal conflicts", async () => {
-  const sql = await Deno.readTextFile(migrationUrl);
-  assertStringIncludes(sql, "structured_provider_signal_conflict");
-  assertStringIncludes(sql, "new.provider_transaction_code = 'transfer'");
-  assertStringIncludes(sql, "new.provider_transaction_code = 'purchase'");
-  assertStringIncludes(sql, "plaid_structured_counterparty");
-  assertStringIncludes(sql, "structured_financial_counterparty");
 });
