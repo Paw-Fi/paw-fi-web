@@ -117,6 +117,43 @@ e2e(
 );
 
 e2e(
+  "whatsapp: without the choice about AI nothing is sent to it, the user is told and the message stays retryable",
+  async () => {
+    const idempotency = new Map<string, Json>();
+    const messageSid = newMessageSid();
+    const outcome = await runWhatsAppWebhook(
+      {
+        model: [],
+        verifier: [],
+        failingReads: ["ai_processing_choices"],
+        idempotency,
+      },
+      messageSid,
+    );
+    assert(
+      outcome.twiml.includes(botMessage("temporaryIssue", "es")),
+      outcome.twiml,
+    );
+    assertEquals(outcome.modelPrompts, []);
+    assertEquals(outcome.saveCalls, []);
+    assertEquals(
+      claimStatus(idempotency, `twilio_whatsapp:${messageSid}`),
+      "failed",
+    );
+
+    const retried = await runWhatsAppWebhook(
+      {
+        model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+        verifier: [],
+        idempotency,
+      },
+      messageSid,
+    );
+    assertEquals(retried.saveCalls.length, 1);
+  },
+);
+
+e2e(
   "whatsapp: a failed verified-link repair is not answered with the verification prompt",
   async () => {
     const idempotency = new Map<string, Json>();

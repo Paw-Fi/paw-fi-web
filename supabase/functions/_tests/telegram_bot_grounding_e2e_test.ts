@@ -106,15 +106,21 @@ e2e(
 e2e(
   "e2e: with AI turned off the message is not read by AI, and the user is told",
   async () => {
-    const outcome = await runTurn({
+    const turn: TelegramTurn = {
       userText: "Baluard, 1,45 €, 17/11/2026",
       model: [],
       verifier: [],
       tables: { ai_processing_choices: [{ is_allowed: false }] },
-    });
-    assertEquals(outcome.sent, [botMessage("aiProcessingOff", "es")]);
-    assertEquals(outcome.modelPrompts, []);
-    assertEquals(outcome.saveCalls, []);
+      idempotency: new Map(),
+    };
+    for (const delivery of ["first", "repeated"]) {
+      // Telegram delivers a message again when it got no answer.
+      if (delivery === "repeated") nextMessageId--;
+      const outcome = await runTurn(turn);
+      assertEquals(outcome.sent, [botMessage("aiProcessingOff", "es")]);
+      assertEquals(outcome.modelPrompts, []);
+      assertEquals(outcome.saveCalls, []);
+    }
   },
 );
 

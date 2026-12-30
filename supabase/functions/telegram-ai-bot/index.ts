@@ -1002,11 +1002,12 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
 
         const userId = contact.user_id as string;
         if ((await earlyReads?.aiChoice) === false) {
+          const aiOffMessage = botMessage("aiProcessingOff", noticeLanguage);
           if (
             !(await sendTelegramMessage(
               TELEGRAM_BOT_TOKEN,
               chatId,
-              botMessage("aiProcessingOff", noticeLanguage),
+              aiOffMessage,
             ))
           ) {
             throw new Error("Failed to deliver the Telegram AI notice");
@@ -1014,7 +1015,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
           telegramResponseSent = true;
           await updateIdempotency(supabase, idempotencyKey, {
             status: "done",
-            response_text: "ai_processing_off",
+            response_text: aiOffMessage,
           });
           return;
         }

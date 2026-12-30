@@ -1675,7 +1675,29 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
         debugLog(WHATSAPP_DEBUG, "preferred currency refresh failed", { error }),
     });
 
-  if ((await aiChoiceRead) === false) {
+  let aiChoice: boolean | null;
+  try {
+    aiChoice = await aiChoiceRead;
+  } catch (error) {
+    // Nothing is sent to AI while the choice is unknown. The message stays
+    // unfinished, so a redelivery of it is processed.
+    await reportBotBackendError({
+      functionName: "twilio-whatsapp-ai-bot",
+      phase: "ai_choice_lookup",
+      error,
+    });
+    if (idempotencyKey) {
+      await updateTwilioIdempotency(supabase, idempotencyKey, {
+        status: "failed",
+        delivery: "twiml",
+        response_text: "ai_choice_unavailable",
+      });
+    }
+    return xmlResponse(
+      buildTwimlMessage(buildProcessingFailureMessage(userLang)),
+    );
+  }
+  if (aiChoice === false) {
     await sendWhatsAppMessage(
       twilioAccountSid,
       twilioAuthToken,
