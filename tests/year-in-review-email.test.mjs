@@ -191,7 +191,8 @@ test("everything leads to the review, and the picture is in the email itself", (
   assert.deepEqual(links, [...Array(5).fill(REVIEW.replace("&", "&amp;")), out]);
   assert(text.includes(`\n${REVIEW}\n`) && text.endsWith(out));
   assert.deepEqual([...html.matchAll(/ src="([^"]+)"/g)].map((match) => match[1]), [`cid:${YEAR_REVIEW_PICTURE.content_id}`]);
-  assert.equal(Buffer.from(YEAR_REVIEW_PICTURE.content, "base64").subarray(1, 4).toString(), "PNG");
+  assert.equal(YEAR_REVIEW_PICTURE.content_type, "image/gif");
+  assert.equal(Buffer.from(YEAR_REVIEW_PICTURE.content, "base64").subarray(0, 6).toString(), "GIF89a");
   // Gmail cuts an email off behind 102 kB.
   assert(html.length < 30_000, `${html.length} letters`);
 });

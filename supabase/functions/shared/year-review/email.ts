@@ -49,11 +49,12 @@ const PAPER_EDGE = `<div style="height:7px;overflow:hidden;text-align:justify;${
 /**
  * The picture travels with the email. Many mail apps do not load pictures from
  * the web until they are asked to. It ends exactly on the edge of the receipt.
+ * It moves, except in Outlook on Windows, which shows its first moment.
  */
 export const YEAR_REVIEW_PICTURE = {
-  filename: "moneko.png",
+  filename: "moneko.gif",
   content: EMAIL_PICTURE,
-  content_type: "image/png",
+  content_type: "image/gif",
   content_id: "moneko-year",
 };
 
@@ -131,7 +132,7 @@ export function yearReviewEmail(
 ${forOutlook(`<table ${TABLE} width="440"><tr><td>`)}
 <table ${TABLE} ${inLanguage} width="100%" style="max-width:440px;">
 <tr><td class="slide" bgcolor="${VIOLET}" style="background-color:${VIOLET};border-radius:32px;padding:26px 24px 24px;">
-<h1 style="margin:0 0 14px;text-align:center;word-break:keep-all;${
+<h1 style="margin:0;text-align:center;word-break:keep-all;${
       style.text(30, 1.12)
     }font-weight:800;color:#FFFFFF;">${escapeHtml(title).replace(String(year), yellowYear)}</h1>
 <a href="${href}" style="display:block;color:#FFFFFF;"><img src="cid:${YEAR_REVIEW_PICTURE.content_id}" width="392" alt="${
