@@ -528,7 +528,8 @@ const link = (channel, replies = {}, options = {}) =>
     },
   );
 const WELCOME = {
-  telegram: [["sendMessage"], ["sendPhoto"], ["select subscriptions"], ["sendMessage"]],
+  // In the user's language, which is read first.
+  telegram: [["select user_contacts"], ["sendMessage"], ["sendPhoto"], ["select subscriptions"], ["sendMessage"]],
   whatsapp: [["Messages.json"], ["select subscriptions"], ["Messages.json"]],
 };
 

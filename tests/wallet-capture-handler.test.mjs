@@ -312,10 +312,6 @@ async function fixture(options = {}) {
     loadLatestSubscriptionForUser: async () =>
       options.subscription ?? { plan: "lifetime", status: "active" },
     queueCapturePlusRequiredNotification: async () => {},
-    sendWalletPocketNotificationBestEffort: ({ expenseId }) => {
-      options.confirmations?.push(expenseId);
-      return Promise.resolve();
-    },
     normalizePreferredCurrency: (value) => value,
     ...roundTrips,
     readFullName,
@@ -395,7 +391,26 @@ async function fixture(options = {}) {
         module: ts.ModuleKind.ESNext,
       },
     }).outputText,
-    { context },
+    {
+      context,
+      // The push about a saved expense is loaded once it is needed.
+      importModuleDynamically: async (specifier) => {
+        assert.equal(specifier, "../shared/wallet-pocket-notification.ts");
+        const push = new SyntheticModule(
+          ["sendWalletPocketNotificationBestEffort"],
+          function () {
+            this.setExport(
+              "sendWalletPocketNotificationBestEffort",
+              async ({ expenseId }) => options.confirmations?.push(expenseId),
+            );
+          },
+          { context },
+        );
+        await push.link(() => {});
+        await push.evaluate();
+        return push;
+      },
+    },
   );
   await module.link((specifier) => {
     const names = importNames.get(specifier);

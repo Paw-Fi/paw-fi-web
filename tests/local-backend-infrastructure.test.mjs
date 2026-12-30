@@ -82,7 +82,7 @@ test("no staged function can reach Firebase", async () => {
     .filter((name) => name.endsWith(".ts") && !name.startsWith("_"))
     .map((name) => readFile(new URL(name, functions), "utf8")));
   const senders = sources.filter((source) => source.includes("auth/firebase.messaging"));
-  assert.equal(senders.length, 5);
+  assert.equal(senders.length, 4);
   for (const source of senders) {
     const staged = redirectFirebase(source, 41000);
     assert.doesNotMatch(staged, /(oauth2|fcm)\.googleapis\.com/);

@@ -3,13 +3,14 @@
 // visible. Pages show copies in a fitting size and load them when needed.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import sharp from "sharp";
 import { createServer } from "vite";
+import { translations } from "./support/i18n.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 let server;
@@ -116,7 +117,7 @@ test("a picture inside a text loads late, keeps its size and has copies", async 
   assert.doesNotMatch(show("![](https://example.com/a.png)"), /srcSet|width/);
 
   // No help text names a heavy picture without copies.
-  const texts = readFileSync(`${root}src/i18n/translations.json`, "utf8");
+  const texts = JSON.stringify(translations);
   const named = new Set(texts.match(/\/help\/[^")\\>]+\.(png|jpe?g)/g));
   assert.ok(named.size > 20);
   for (const name of named) {

@@ -50,14 +50,11 @@ test("the push about a saved payment waits for few database calls in a row", asy
   // The phones, the financial cycle, the budget, its Pockets, their month.
   const { waits: personal, body } = await waits();
   assert.equal(personal, 5);
-  assert.equal(
-    body,
-    "💸 €12.50 -> your personal space\n🏷️ Groceries\n🪙 €487.50 left for Food this month",
-  );
+  assert.equal(body, "Groceries · Personal\nFood: €487.50 left");
   // A Space's name is read beside them.
   const space = await waits({ householdId: HOUSEHOLD, isPortfolio: true });
   assert.equal(space.waits, 5);
-  assert.match(space.body, /^💸 €12\.50 -> Family\n/);
+  assert.match(space.body, /^Groceries · Family\n/);
 });
 
 test("the phone is told once about a saved expense, not about an income or when the caller wants no push", async () => {

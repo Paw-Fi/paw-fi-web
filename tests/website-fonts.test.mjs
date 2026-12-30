@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { translations } from "./support/i18n.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -119,9 +120,7 @@ test("the letters of every language of the website are in a part", () => {
     else if (value)
       for (const [key, inner] of Object.entries(value)) collect(inner, key);
   };
-  collect(
-    JSON.parse(readFileSync(`${root}src/i18n/translations.json`, "utf8")),
-  );
+  collect(translations);
   assert.ok(Object.keys(letters).length >= 15);
   for (const [name, [complete, ...parts]] of inParts)
     for (const [language, used] of Object.entries(letters))

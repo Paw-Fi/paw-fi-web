@@ -48,6 +48,7 @@ function route(path, redditAnswers) {
     "@tanstack/react-router": {
       createFileRoute: () => (options) => options,
       lazyRouteComponent: () => null,
+      notFound: () => ({ isNotFound: true }),
     },
     react: { lazy: () => null },
     "@/lib/static-blogs": library,
@@ -143,7 +144,8 @@ test("an article from Reddit still comes from Reddit", async () => {
     throw new Error("403");
   };
   for (const answers of [away, async () => []]) {
-    await assert.rejects(article(post.slug, answers), { status: 404 });
+    await assert.rejects(article(post.slug, answers), { isNotFound: true });
   }
-  await assert.rejects(article("no-such-article"), { status: 404 });
+  await assert.rejects(article("no-such-article"), { isNotFound: true });
+  await assert.rejects(article("$blogId"), { isNotFound: true });
 });

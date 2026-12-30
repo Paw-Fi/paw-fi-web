@@ -84,6 +84,7 @@ function database(overrides = {}) {
       case "rpc soft_delete_expenses_v1":
       case "rpc notify_household_members_expense":
       case "rpc record_confirmed_merchant_descriptor":
+      case "rpc match_saved_entries_v1":
       case "insert notification_events":
       case "upsert user_transaction_categories":
       case "update user_contacts":
@@ -169,7 +170,7 @@ test("saving an income in a shared Space waits three times; the others are told 
   assert.deepEqual(afterwards, [["select users"], ["rpc notify_household_members_expense"]]);
 });
 
-test("three items of one receipt in a shared Space wait three times", async () => {
+test("three items of one receipt in a shared Space wait four times", async () => {
   const { steps, afterwards } = await answered(
     "save-transactions-batch/index.ts",
     {
@@ -190,6 +191,9 @@ test("three items of one receipt in a shared Space wait three times", async () =
       "select user_hidden_transaction_categories", "select user_transaction_categories",
     ],
     Array(3).fill("rpc households_create_transaction_with_split_v1"),
+    // Before the answer: the apps read the totals again right after it, and a
+    // payment the bank reported before would count twice until the next read.
+    ["rpc match_saved_entries_v1"],
   ]);
   assert.deepEqual(afterwards.at(-1), ["insert notification_events"]);
 });

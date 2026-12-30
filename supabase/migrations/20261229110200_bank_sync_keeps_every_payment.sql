@@ -44,6 +44,8 @@
 -- use goes on working until the new one is deployed. The result has two more
 -- keys: 'matched', and 'problems' with what could not be done.
 --
+-- Three transactions: a running sync writes both tables of the first two, so
+-- they are never locked together. The first two can run again.
 -- Rollback: re-create apply_plaid_sync_batch_v2 and
 -- reconcile_bank_recurring_occurrences_v1 from the baseline, _v2_legacy from
 -- 20261219104000 and _v1 from 20261228133000, and drop what is new here.
@@ -60,6 +62,12 @@ comment on column public.bank_transaction_raw.failed_at is
   'Set while the payment could not be stored in expenses. Without a bank_account_id: the bank had not listed the account.';
 create index if not exists bank_transaction_raw_failed_idx
   on public.bank_transaction_raw (bank_connection_id) where failed_at is not null;
+
+commit;
+
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '60s';
 
 alter table public.bank_connections
   add column if not exists resync_requested_at timestamptz;

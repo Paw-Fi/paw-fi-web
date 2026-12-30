@@ -387,6 +387,24 @@ test("a payment the user moved stays where they put it", async () => {
   assert.deepEqual(world.reports, []);
 });
 
+test("a payment in another Space or currency never gets a wallet linked later", async () => {
+  const items = ["another Space", "another currency", "as it came"].map((name) => payment("checking", 10, { name }));
+  await bank.sync(items);
+  const wallet = (await bank.wallet("checking")).id;
+  const account = (await bank.account("checking")).id;
+  const link = (id) => world.db.query("update public.accounts set linked_bank_account_id = $2 where id = $1", [wallet, id]);
+  await link(null);
+  await world.db.query("update public.expenses set account_id = null where bank_account_id = $1", [account]);
+  const [space, currency] = await Promise.all(items.map((item) => world.row(item)));
+  await edit(space.id, { household_id: await createSpace(world.db, user) });
+  await edit(currency.id, { currency: "EUR" });
+  await link(account);
+  await bank.sync([], { modified: items.map((item) => ({ ...item, amount: 11 })) });
+  const wallets = [];
+  for (const item of items) wallets.push((await world.row(item)).account_id);
+  assert.deepEqual([wallets, world.reports], [[null, null, wallet], []]);
+});
+
 test("a payment the user deleted stays deleted, whatever the bank says of it", async () => {
   const pending = payment("checking", 10, PENDING);
   await bank.sync([pending]);

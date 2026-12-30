@@ -50,7 +50,6 @@ const REAL_MODULES = [
 const UNREACHED_MODULES = [
   "shared/household-expense-notifications.ts",
   "shared/bank-expense-projection.ts",
-  "shared/plaid-transaction-classification.ts",
   "shared/accounts.ts",
 ].map((path) => new URL(path, functionsDir).href);
 const ERROR_ALERT = new URL("shared/edge-error-alert.ts", functionsDir).href;

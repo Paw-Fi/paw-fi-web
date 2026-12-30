@@ -17,7 +17,6 @@ import {
   isAvailableModelCategory,
 } from "../shared/category-resolution.ts";
 import { resolveTransactionCategory } from "../shared/category-resolver.ts";
-import { classifyUserCategoryOverride } from "../shared/plaid-transaction-classification.ts";
 import { mergeAllowedCategories } from "../shared/user-categories.ts";
 
 const LEGACY = [
@@ -240,27 +239,5 @@ Deno.test(
         Promise.resolve({ category: "taxes and fees", reviewed: true }),
     });
     assertEquals(modelAnswer.category, "other");
-  },
-);
-
-Deno.test(
-  "a bank row edited to fees & charges classifies like bank fees",
-  () => {
-    assertEquals(
-      classifyUserCategoryOverride("fees & charges", "expense"),
-      "bank_fee",
-    );
-    assertEquals(
-      classifyUserCategoryOverride("Fees & Charges", "expense"),
-      "bank_fee",
-    );
-    assertEquals(
-      classifyUserCategoryOverride("bank fees", "expense"),
-      "bank_fee",
-    );
-    assertEquals(
-      classifyUserCategoryOverride("taxes", "expense"),
-      "consumer_spend",
-    );
   },
 );
