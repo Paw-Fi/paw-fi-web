@@ -35,7 +35,9 @@ async function pull(db, userId, device, { limit = 500, verify = false } = {}) {
   let last;
   const delivered = [];
   for (let pages = 0; pages < 200; pages++) {
-    last = await pullPage(db, userId, { cursor: device.cursor, after, limit, verify });
+    // A first sync names its first page's horizon: removals from there on are needed.
+    last = await pullPage(db, userId, { cursor: device.cursor || horizon || 0, after, limit, verify });
+    assert.equal(last.resync, undefined);
     horizon ??= Number(last.horizon);
     for (const item of last.transactions) device.transactions.set(item.id, item);
     for (const id of last.removedTransactionIds) device.transactions.delete(id);
@@ -447,7 +449,7 @@ test("a device older than the kept removal notes is told to recover; a new devic
   const stale = await pullPage(db, ids.alice, { cursor: alice.cursor });
   assert.equal(stale.resync, true);
   assert.equal(stale.transactions, undefined);
-  // So does a first sync that is resuming: it may hold rows the note named.
+  // So does a first sync that does not say when it began: it may hold rows the note named.
   const resuming = await pullPage(db, ids.alice, {
     cursor: 0,
     after: { revision: 0, id: row.alicePersonal },
@@ -457,6 +459,10 @@ test("a device older than the kept removal notes is told to recover; a new devic
   const fresh = await pullPage(db, ids.alice, { cursor: 0 });
   assert.equal(fresh.resync, undefined);
   assert.ok(fresh.transactions.length > 0);
+  // Nor does it on any later page: it says when it began.
+  const paged = newDevice();
+  await pull(db, ids.alice, paged, { limit: 1 });
+  assert.deepEqual(sorted(paged.transactions.keys()), await visibleIds(db, ids.alice));
   // A device whose cursor is past every pruned note carries on.
   const later = await pullPage(db, ids.alice, { cursor: Number(through) + 1 });
   assert.equal(later.resync, undefined);

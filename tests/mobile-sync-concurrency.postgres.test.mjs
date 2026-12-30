@@ -71,10 +71,11 @@ async function device(open, userId) {
   return { client, userId, cursor: 0, resume: null, transactions: new Map(), transfers: new Map() };
 }
 
-async function pullPage(dev, { after = null, limit = 500, verify = false } = {}) {
+async function pullPage(dev, { after = null, horizon = null, limit = 500, verify = false } = {}) {
   const { rows: [{ payload }] } = await dev.client.query(
     "select public.mobile_sync_pull_v1($1, $2, $3, $4, $5, $6) as payload",
-    [dev.userId, dev.cursor, after?.revision ?? null, after?.id ?? null, limit, verify],
+    // A first sync names its first page's horizon.
+    [dev.userId, dev.cursor || horizon || 0, after?.revision ?? null, after?.id ?? null, limit, verify],
   );
   return payload;
 }
@@ -88,7 +89,7 @@ async function pull(dev, { limit = 500, verify = false, stopAfter = Infinity } =
   let last;
   for (let pages = 0; ; pages++) {
     if (pages >= stopAfter) return { finished: false };
-    last = await pullPage(dev, { after, limit, verify });
+    last = await pullPage(dev, { after, horizon, limit, verify });
     if (last.resync) return { resync: true };
     horizon ??= Number(last.horizon);
     for (const item of last.transactions) dev.transactions.set(item.id, item);
