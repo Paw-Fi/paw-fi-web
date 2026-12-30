@@ -278,7 +278,9 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   })).data.id;
   const [bread, dinner] = [await write(12, 45, "Synthetic Bakery", "groceries"), await write(10, 52, "Dinner with friends", "dining")];
   const kiosk = `${ai.marker()} ร้านสมชาย`;
-  ai.model.script(kiosk.split(" ")[0], { categorize: ({ description }) => description === kiosk ? "groceries" : undefined });
+  // Money from a friend is only "Other Income" to the model. That says nothing, so it stays a question.
+  const friend = "山田 花子";
+  ai.model.script(kiosk.split(" ")[0], { categorize: ({ description }) => ({ [kiosk]: "groceries", [friend]: "income" })[description] });
 
   const { item, chk, other: sav } = bankItem({ second: "savings" });
   const from = (id, amount, name, extra = unnamed, accountId = chk) => spend(id, accountId, amount, daysAgo(10), { ...extra, name });
@@ -293,7 +295,7 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
     from("move-out", 300, "To savings", transferOut), from("move-in", -300, "From checking", unnamed, sav),
     from("friend", 63, "Synthetic Friend", transferOut),
     from("card-out", 120, "Card payment", cardPayment), from("fee", 4.5, "Monthly fee", kind("BANK_FEES", "OTHER_BANK_FEES")),
-    from("pay", -2000, "Synthetic payroll", kind("INCOME", "WAGES")),
+    from("pay", -2000, "Synthetic payroll", kind("INCOME", "WAGES")), from("paid-back", -40, friend),
   ] });
   const link = await ok(owner, "plaid-exchange-public-token", exchangeBody(item, await linkNonce(owner)));
   assert(link.accounts.length === 2 && link.accounts.every(({ linkedWallet }) => linkedWallet?.id), "the wallets are there before the first sync");
@@ -306,14 +308,15 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
 
   // Everything counts before anybody has answered. The dinner is there twice until the user says.
   const all = 90_000 + 95_000 + 2_500 + 600 + 4_500 + 2 * 5_200 + 450;
-  assert.deepEqual(await counted(owner.id), { spending: all, income: 200_000, payments: 13 });
+  assert.deepEqual(await counted(owner.id), { spending: all, income: 204_000, payments: 14 });
   assert.equal((await row("bread")).id, bread, "the bakery is one payment");
   let page = await questionsOf(owner);
-  assert.deepEqual(listed(page.questions), [["Synthetic Landlord", "out", 2, "185000 USD"], ["نادي النور", "out", 1, "2500 USD"], [kiosk, "out", 1, "600 USD"]]);
+  assert.deepEqual(listed(page.questions), [["Synthetic Landlord", "out", 2, "185000 USD"], [friend, "in", 1, "4000 USD"],
+    ["نادي النور", "out", 1, "2500 USD"], [kiosk, "out", 1, "600 USD"]]);
   assert.deepEqual(listed(page.transfers), [["Synthetic Friend", "out", 1, "6300 USD"]]);
   assert.deepEqual(page.pairs.map(({ entry, payment, amount_cents: cents }) => [entry.expense_id, payment.expense_id, cents]),
     [[dinner, (await row("dinner")).id, 5_200]]);
-  assert.deepEqual([page.question_count, page.transfer_count, page.has_unsorted], [3, 1, true]);
+  assert.deepEqual([page.question_count, page.transfer_count, page.has_unsorted], [4, 1, true]);
   // The Mobile client sends the literal body "null" for a function without parameters.
   const session = (await owner.client.auth.getSession()).data.session;
   const raw = await fetch(new URL("/rest/v1/rpc/get_bank_payment_questions_v1", api), {
@@ -336,7 +339,7 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   assert.deepEqual(sortedIds((await data(classify(owner, rent, "consumer_spend"))).updated_ids), sortedIds([rent, (await row("rent-1")).id]));
   await sync({ added: [from("rent-3", 975, "Synthetic Landlord")] });
   assert.deepEqual([(await row("rent-3")).class, (await row("rent-3")).state], ["consumer_spend", "not_required"]);
-  assert.equal((await questionsOf(owner)).question_count, 2);
+  assert.equal((await questionsOf(owner)).question_count, 3);
   await data(classify(owner, rent, "provider"));
   assert.deepEqual(listed((await questionsOf(owner)).questions)[0], ["Synthetic Landlord", "out", 3, "282500 USD"]);
   await data(classify(owner, rent, "consumer_spend"));
@@ -368,7 +371,8 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   const edited = await ok(owner, "update-expense", { expenseId: (await row("friend")).id, updates: { analytics_class: "consumer_spend" } });
   assert.deepEqual([edited.data.analytics_class, edited.data.classification_source], ["consumer_spend", "user_override"]);
   page = await questionsOf(owner);
-  assert.deepEqual([listed(page.questions), page.transfers, page.has_unsorted], [[["نادي النور", "out", 1, "2500 USD"]], [], false]);
+  assert.deepEqual([listed(page.questions), page.transfers, page.has_unsorted],
+    [[[friend, "in", 1, "4000 USD"], ["نادي النور", "out", 1, "2500 USD"]], [], false]);
   assert.equal(await spending(), all + 97_500 + 700 + 6_300);
 
   // The other side of the card payment comes with another bank, and none of it counts.
@@ -376,7 +380,7 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   second.item.page({ added: [from("card-in", -120, "Thank you", cardPayment, second.other)] });
   await connect(owner, second.item);
   assert.deepEqual([(await row("card-out")).source, (await row("card-in")).source, (await row("move-in")).source], Array(3).fill("matched_transfer"));
-  assert.deepEqual(await counted(owner.id), { spending: all + 97_500 + 700 + 6_300, income: 200_000, payments: 16 });
+  assert.deepEqual(await counted(owner.id), { spending: all + 97_500 + 700 + 6_300, income: 204_000, payments: 17 });
 });
 
 test("bank-review: sync snapshots and the latest sync time cover only the caller's live links", { timeout: 180_000 }, async () => {

@@ -7,7 +7,8 @@
 // more than that takes (ai-payload.ts). It cannot change an amount, a date or a
 // direction, and it is not offered the categories of money that only moved:
 // such money counts as nothing, and a guess must not decide that. What looks
-// like a transfer stays a question for the user.
+// like a transfer stays a question for the user. So does money from a person: it
+// can be a gift or a friend who paid back, and AI has no way to know.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
@@ -33,11 +34,12 @@ const FUNCTION_NAME = "sort-bank-payments";
 const PAYEES_PER_RUN = 96;
 const PAYEES_PER_MODEL_CALL = 32;
 const MODEL_BUDGET_MS = 30_000;
-const MOVEMENT_CATEGORIES = [
+const ONLY_THE_USER_KNOWS = [
   "transfers",
   "debt payments",
   "savings",
   "investments",
+  "gift",
 ];
 
 interface UnsortedPayee {
@@ -145,6 +147,11 @@ Deno.serve(
   ),
 );
 
+/** The model has no "other" for money that came in, only "Other Income". */
+function saysNothing(category: string) {
+  return isGenericAiCategory(category) || category === "income";
+}
+
 async function askAi(
   supabase: Parameters<typeof applyUserCategories>[0]["supabase"],
   userId: string,
@@ -154,7 +161,7 @@ async function askAi(
   const ctx = await loadCategoryContext({ supabase, userId });
   const offered = (allowed: Set<string>) =>
     [...allowed]
-      .filter((category) => !MOVEMENT_CATEGORIES.includes(category))
+      .filter((category) => !ONLY_THE_USER_KNOWS.includes(category))
       .sort();
   const expenseCategories = offered(ctx.allowedExpenseSet);
   const incomeCategories = offered(ctx.allowedIncomeSet);
@@ -191,9 +198,7 @@ async function askAi(
     );
   }
 
-  const found = answered.filter(
-    (payee) => !isGenericAiCategory(payee.category!),
-  );
+  const found = answered.filter((payee) => !saysNothing(payee.category!));
   const answers: Answer[] = answered
     .filter((payee) => !found.includes(payee))
     .map(({ expense_ids }) => ({ expense_ids, category: null }));
