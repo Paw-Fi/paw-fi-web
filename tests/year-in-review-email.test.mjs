@@ -183,15 +183,14 @@ test("the amounts keep their direction in Urdu, and a refund does not break the 
   assert(!html.includes("width:-") && !html.includes("width:NaN"));
 });
 
-test("everything leads to the review, and the picture is in the email itself", () => {
+test("everything leads to the review, and the only picture is the one for everybody", () => {
   const { html, text } = mailOf(reportWith([spent, change, normal, ready]));
   const links = [...html.matchAll(/ href="([^"]+)"/g)].map((match) => match[1]);
   // The picture, three open lines and the button. Then the way out.
   const out = "https://moneko.io/unsubscribe?token=x";
   assert.deepEqual(links, [...Array(5).fill(REVIEW.replace("&", "&amp;")), out]);
   assert(text.includes(`\n${REVIEW}\n`) && text.endsWith(out));
-  assert.deepEqual([...html.matchAll(/ src="([^"]+)"/g)].map((match) => match[1]), [`cid:${YEAR_REVIEW_PICTURE.content_id}`]);
-  assert.equal(Buffer.from(YEAR_REVIEW_PICTURE.content, "base64").subarray(1, 4).toString(), "PNG");
+  assert.deepEqual([...html.matchAll(/ src="([^"]+)"/g)].map((match) => match[1]), [YEAR_REVIEW_PICTURE.replace("&", "&amp;")]);
   // Gmail cuts an email off behind 102 kB.
   assert(html.length < 30_000, `${html.length} letters`);
 });

@@ -10,7 +10,7 @@ import { reportEdgeFunctionError, withEdgeErrorReporting } from "../shared/edge-
 import { isUuid } from "../shared/edge-error-request-scope.ts";
 import { type EmailOptions, sendEmail } from "../shared/email-service.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
-import { YEAR_REVIEW_PICTURE, yearReviewEmail } from "../shared/year-review/email.ts";
+import { yearReviewEmail } from "../shared/year-review/email.ts";
 import { yearReviewLink, yearReviewUnsubscribePage } from "../shared/year-review/links.ts";
 import type { YearReport } from "../shared/year-review/report.ts";
 import { callDatabase, type Database, makeReport } from "../shared/year-review/store.ts";
@@ -180,7 +180,6 @@ function announcement(report: YearReport, claim: ClaimedEmail): EmailOptions {
       link: yearReviewLink(year, claim.language),
       unsubscribeLink: yearReviewUnsubscribePage(claim.unsubscribe_token),
     }),
-    attachments: [YEAR_REVIEW_PICTURE],
     replyTo: "hello@moneko.io",
     headers: {
       "List-Unsubscribe": `<${oneClick}>`,
