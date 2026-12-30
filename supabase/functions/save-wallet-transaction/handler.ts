@@ -52,6 +52,7 @@ import {
   type PastCategoryChoice,
 } from "../shared/ai-category-policy.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
+import { readAiProcessingChoice } from "../shared/ai-processing-choice.ts";
 import {
   sanitizeCategoryName,
   WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION,
@@ -1440,6 +1441,9 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     const subscriptionRead = startRead(() =>
       loadLatestSubscriptionForUser(supabase, userId),
     );
+    const aiChoiceRead = startRead(() =>
+      readAiProcessingChoice(supabase, userId),
+    );
     const contactRead = startRead(() =>
       supabase
         .from("user_contacts")
@@ -2210,6 +2214,17 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     }
 
     const enrichmentDeadlineAt = Date.now() + WALLET_CATEGORIZATION_TIMEOUT_MS;
+    // The payment is saved either way. Without AI it only stays without a
+    // category and a logo, unless the user's own rules know one.
+    const mayUseAi =
+      (await aiChoiceRead.catch((error) => {
+        console.warn(
+          "[save-wallet-transaction] AI choice could not be read; AI is not used",
+          error,
+        );
+        return false;
+      })) !== false;
+    if (!mayUseAi) genAI = null;
     // ── Merchant identity ─────────────────────────────────────────────
     // Deduplication claims have already succeeded above, so retries and known
     // duplicates do not consume merchant-search quota. The optional logo is
@@ -2217,7 +2232,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     // known by then is added to the saved transaction.
     let knownMerchantIdentity = null as AnalyzedMerchantIdentity | null;
     const merchantLookup =
-      structuredMerchantForStorage && shouldResolveStructuredMerchant
+      mayUseAi && structuredMerchantForStorage && shouldResolveStructuredMerchant
         ? identifyCaptureMerchant({
             supabase,
             userId,

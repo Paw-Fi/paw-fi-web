@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { botMessage } from "../supabase/functions/shared/bot/bot-messages.ts";
 import { loadModule, scriptedSupabase, SUPABASE_JS } from "./verify-harness.mjs";
 import { siriSpendingFixture } from "./support/siri-spending-fixture.mjs";
 
@@ -20,7 +21,7 @@ const row = (id, overrides = {}) => ({
 
 async function setup({ proposal = ready(), transactions = [row("expense")],
   profile = {}, snapshot, authenticated = true, accessible = true, profileError = false,
-  spaces = [{ id: space, name: "旅行", is_portfolio: false }], realBudget = false } = {}) {
+  spaces = [{ id: space, name: "旅行", is_portfolio: false }], realBudget = false, aiChoice = null } = {}) {
   const modelCalls = [];
   const writes = [];
   let financialReads = 0;
@@ -37,6 +38,8 @@ async function setup({ proposal = ready(), transactions = [row("expense")],
       return profileError ? { data: null, error: { message: "offline" } } : { data: { id: "contact", preferred_currency: "EUR",
         preferred_timezone: "America/Los_Angeles", preferred_language: "ja",
         financial_month_start_day: 25, ...(typeof profile === "function" ? profile(++profileReads) : profile) }, error: null };
+    if (request.kind === "table" && request.name === "ai_processing_choices")
+      return { data: aiChoice === null ? null : { is_allowed: aiChoice }, error: null };
     if (request.kind === "table" && request.name === "households")
       return { data: { id: space, name: "旅行", owner_id: accessible ? actor : "another-user", is_portfolio: false }, error: null };
     if (request.kind === "table" && request.name === "household_members")
@@ -124,6 +127,16 @@ test("omitted period uses the configured cycle and timezone without an AI call",
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(result.body.data.startDate, "2026-02-25");
   assert.equal(result.body.data.endDate, "2026-02-28");
+  assert.equal(app.modelCalls.length, 0);
+});
+
+test("with AI turned off Siri answers what needs no AI, and says why it cannot do the rest", async () => {
+  const app = await setup({ aiChoice: false });
+  const plain = await app.send({});
+  assert.deepEqual([plain.status, plain.body.data.startDate], [200, "2026-02-25"]);
+  const spoken = await app.send({ periodText: "先月" });
+  assert.deepEqual([spoken.status, spoken.body.success], [422, false]);
+  assert.equal(spoken.body.error, botMessage("aiProcessingOff", "ja"));
   assert.equal(app.modelCalls.length, 0);
 });
 

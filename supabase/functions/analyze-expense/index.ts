@@ -1,3 +1,7 @@
+import {
+  AI_PROCESSING_OFF,
+  readAiProcessingChoice,
+} from "../shared/ai-processing-choice.ts";
 import { authenticateInternalSecret } from "../shared/auth.ts";
 // Supabase Edge Function: analyze-expense
 // Analyzes text or image to extract transaction data (expense or income) WITHOUT saving to database
@@ -1510,7 +1514,12 @@ Deno.serve(
           ? undefined
           : interactiveDefaultCurrency;
       // Privileged reads start only now, for the caller Auth confirmed.
-      const [currencyRead, preferenceRead, categoryRead] = await runWithTimeout(
+      const [
+        currencyRead,
+        preferenceRead,
+        categoryRead,
+        aiChoiceRead,
+      ] = await runWithTimeout(
         {
           timeoutMs: Math.min(15000, analysisDeadlineAt - Date.now()),
           timeoutMessage: "Analysis context timed out",
@@ -1550,9 +1559,18 @@ Deno.serve(
                 ([[rows, preferences, remaps, confirmed], resolver]) =>
                   [rows, preferences, remaps, confirmed, resolver] as const,
               ),
+              readAiProcessingChoice(preferredCurrencyReader, callerId),
             ] as const),
         },
       );
+      if (aiChoiceRead.status === "rejected") throw aiChoiceRead.reason;
+      if (aiChoiceRead.value === false) {
+        return errorResponse(
+          "AI processing is turned off for this account.",
+          403,
+          AI_PROCESSING_OFF,
+        );
+      }
       if (currencyRead.status === "rejected") throw currencyRead.reason;
       const importCurrency = isDocumentImport
         ? { importCurrency: currencyRead.value.currency }

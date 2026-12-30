@@ -5,6 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
+import * as aiProcessingChoice from "../supabase/functions/shared/ai-processing-choice.ts";
 import * as emailImport from "../supabase/functions/shared/email-import.ts";
 import * as importMessage from "../supabase/functions/shared/email-import-message.ts";
 import * as importDedupe from "../supabase/functions/shared/import-dedupe.ts";
@@ -193,6 +194,12 @@ function harness(options = {}) {
             error: null,
           };
         }
+        if (table === "ai_processing_choices") {
+          return {
+            data: (options.aiOff ?? []).includes(id) ? { is_allowed: false } : null,
+            error: null,
+          };
+        }
         if (table === "user_contacts") {
           return {
             data: {
@@ -288,6 +295,7 @@ function harness(options = {}) {
     ]),
   ];
   const modules = {
+    "../shared/ai-processing-choice.ts": aiProcessingChoice,
     "../shared/merchant-auto-resolution-policy.ts": merchantPolicy,
     "../shared/cors.ts": { corsHeaders: {} },
     "../shared/auth.ts": {
@@ -400,6 +408,7 @@ function harness(options = {}) {
       },
       importUnavailableReasons: {
         subscriptionRequired: "plus",
+        aiProcessingOff: "ai_off",
         importDisabled: "disabled",
         senderNotWhitelisted: "unverified",
         senderNotVerified: "spoofed",
@@ -660,6 +669,20 @@ test("partial failure retries only the unfinished account", async () => {
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.equal(app.saves.length, 2);
   assert.equal(app.saves.filter((save) => save.userId === userA).length, 1);
+});
+
+test("an account that turned AI off gets nothing read by AI, and is told why", async () => {
+  const app = harness({ aiOff: [userB] });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.saves.map((save) => save.userId), [userA]);
+  const refused = app.events.find((row) => row.delivery_user_id === userB);
+  assert.deepEqual([refused.status, refused.error_text], ["ignored", "AI_PROCESSING_OFF"]);
+
+  const alone = harness({ recipients: [userB], aiOff: [userB] });
+  assert.equal((await alone.deliver()).status, 200, JSON.stringify(alone.errors));
+  assert.deepEqual([alone.receivedDays, alone.saves], [[], []], "nothing was read");
+  assert.deepEqual(alone.unavailableEmails.map(({ reason }) => reason), ["ai_off"]);
+  assert.deepEqual(alone.emails.map((email) => email.recipientUserId), [userB]);
 });
 
 test("free and disabled accounts cannot receive another account's Plus access", async () => {

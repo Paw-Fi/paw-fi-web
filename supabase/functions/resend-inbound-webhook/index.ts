@@ -32,6 +32,7 @@ import {
   analyzedMerchantSaveFields,
   blockAnalyzedMerchantIdentity,
 } from "../shared/merchant-auto-resolution-policy.ts";
+import { readAiProcessingChoice } from "../shared/ai-processing-choice.ts";
 import { type AnalyzeRequestBody } from "../shared/analyze-core.ts";
 import {
   preserveAnalyzedMerchantIdentity,
@@ -1800,6 +1801,43 @@ export async function handleResendInboundWebhook(
             { success: false, error: "Failed to verify subscription" },
             500,
           );
+        }
+
+        // Every import is read by AI.
+        if ((await readAiProcessingChoice(supabase, owner.userId)) === false) {
+          const unavailable = buildUnavailableEmail({
+            senderEmail,
+            reason: importUnavailableReasons.aiProcessingOff,
+          });
+          await updateInboundEvent({
+            supabase,
+            owner: leaseOwner,
+            userId: owner.userId,
+            status: "ignored",
+            errorText: "AI_PROCESSING_OFF",
+          });
+          if (recipientIds.length <= 1)
+            try {
+              await sendInboundEmail({
+                to: senderEmail,
+                from: EMAIL_FROM,
+                subject: unavailable.subject,
+                html: unavailable.html,
+                text: unavailable.text,
+                localize: unavailable.localize,
+                recipientUserId: owner.userId,
+              });
+            } catch (sideEffectError) {
+              console.error(
+                "[resend-inbound-webhook] AI email failed after finalization",
+                sideEffectError,
+              );
+            }
+          return jsonResponse({
+            success: true,
+            ignored: true,
+            reason: "AI_PROCESSING_OFF",
+          });
         }
 
         setStage("initial_heartbeat_start");

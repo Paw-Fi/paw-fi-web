@@ -6,6 +6,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { webcrypto } from "node:crypto";
 import { supabaseKeysModule } from "../../../tests/support/supabase-keys-module.mjs";
 import ts from "typescript";
+import * as aiProcessingChoice from "../shared/ai-processing-choice.ts";
 import * as recurring from "../shared/android-recurring-capture.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import * as walletCapture from "../shared/wallet-capture.ts";
@@ -116,6 +117,13 @@ async function handlerFixture(options = {}) {
           return { data: options.schedules ?? [schedule], error: null };
         },
         async maybeSingle() {
+          if (table === "ai_processing_choices") {
+            await options.read?.("ai_choice");
+            return {
+              data: options.aiOff ? { is_allowed: false } : null,
+              error: null,
+            };
+          }
           if (table === "user_contacts") {
             await options.read?.("contact_context");
             return {
@@ -250,6 +258,7 @@ async function handlerFixture(options = {}) {
         return options.proposal ?? proposal;
       },
     },
+    "ai-processing-choice.ts": aiProcessingChoice,
     "android-recurring-capture.ts": recurring,
     "accounts.ts": {
       assertAccountInScope: async () => options.accountAllowed ?? true,
@@ -408,6 +417,15 @@ test("notification HTTP handler confirms the exact cycle and changed actual amou
   assert.equal(request.body.description, proposal.description);
   assert.equal(request.body.updateFutureAmount, false);
   assert.equal(request.body.idempotencyKey, "native-event|transaction");
+});
+
+test("with AI turned off a notification is not read, and nothing is claimed or saved", async () => {
+  const result = await handlerFixture({
+    aiOff: true,
+    classify: () => assert.fail("the notification must not reach AI"),
+  });
+  assert.deepEqual([result.status, result.body.code], [403, "AI_PROCESSING_OFF"]);
+  assert.deepEqual([result.writes, result.requests], [[], []]);
 });
 
 test("notification HTTP handler preserves a shared schedule allocation at the actual amount", async () => {
@@ -2257,6 +2275,7 @@ test("context reads start together and the handler hands the AI its hedge delays
   assert.equal(result.status, 200);
   const firstEnd = events.findIndex((event) => event.startsWith("end:"));
   assert.deepEqual(events.slice(0, firstEnd).sort(), [
+    "start:ai_choice",
     "start:category_context",
     "start:contact_context",
     "start:scope_resolution",
@@ -2264,6 +2283,7 @@ test("context reads start together and the handler hands the AI its hedge delays
   ]);
   assert.deepEqual(hedgeAfterMs, classifier.NOTIFICATION_CAPTURE_HEDGE_AFTER_MS);
   assert.deepEqual(Object.keys(result.metrics[0].contextReadsMs).sort(), [
+    "ai_choice",
     "category_context",
     "contact_context",
     "scope_resolution",

@@ -20,9 +20,10 @@ export interface CategoryEvidence {
   description: string;
   merchant?: string;
   sourceText?: string;
-  amount: number;
-  currency: string;
-  date: string;
+  /** Left out where the category does not need them (sort-bank-payments). */
+  amount?: number;
+  currency?: string;
+  date?: string;
 }
 
 export interface CategoryAttempt {

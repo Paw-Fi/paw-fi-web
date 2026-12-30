@@ -151,7 +151,7 @@ test("everybody is asked about their own payments, wherever they are", async () 
   await assert.rejects(
     world.ask(bank.user, "set_transaction_analytics_override_v1", bank.user, inSpace.expense_id, "unknown"),
     /Transaction not found/);
-  assert.deepEqual((await sort()).asked.map(([, name, amount]) => [name, amount]).filter(([, amount]) => amount === 20), []);
+  assert.deepEqual((await sort({ Kiosk: "shopping" })).asked.map(([, name]) => name), ["Kiosk"], "only the private one");
 
   await assert.rejects(asUser(world.db, null, "select public.get_bank_payment_questions_v1()"), /permission denied|Unauthorized/);
   for (const [name, args] of [["get_unsorted_bank_payments_v1", "null, 1"], ["save_ai_bank_categories_v1", "null, null"]]) {
@@ -159,11 +159,16 @@ test("everybody is asked about their own payments, wherever they are", async () 
   }
 });
 
-/** The apps' call, with the categories AI gives by the text of a payment. */
+const letAi = (user, allowed) => world.ask(user, "set_ai_processing_choice_v1", allowed, "2026-12-30.v1");
+
+/** The apps' call for a user who lets AI sort, with the categories AI gives by the text of a payment. */
 const sort = async (categories = {}, user = bank.user) => {
+  await letAi(user, true);
   const asked = [];
   world.model = (body, config) => modelAnswering((transaction) => {
-    asked.push([transaction.type, transaction.description, transaction.amount, transaction.currency]);
+    asked.push([transaction.type, transaction.description, transaction.currency]);
+    // Nothing else about a payment leaves Moneko.
+    assert.deepEqual(Object.keys(transaction).filter((key) => !["type", "merchant", "description", "currency"].includes(key)), []);
     for (const offered of [body.expenseCategories, body.incomeCategories]) {
       assert.ok(offered.length > 5);
       assert.deepEqual(offered.filter((name) => ["transfers", "debt payments", "savings", "investments"].includes(name)), []);
@@ -206,9 +211,9 @@ test("AI is asked once per payee, for a category and nothing else", async () => 
   assert.deepEqual([reply.status, reply.success, reply.sorted, reply.hasMore], [200, true, 4, false]);
   // The riddle is tried with every model before it is given up.
   const names = [...new Set(reply.asked.map(([, name]) => name))].sort();
-  assert.deepEqual(names, ["PEKÁRNA U ANDĚLA", "X-99120", "ООО Ромашка", "ร้านสมชาย"].sort());
+  assert.deepEqual(names, ["PEKÁRNA U ANDĚLA", "X-…", "ООО Ромашка", "ร้านสมชาย"].sort());
   assert.equal(reply.asked.filter(([, name]) => name === "PEKÁRNA U ANDĚLA").length, 1);
-  assert.deepEqual(reply.asked.find(([, name]) => name === "ООО Ромашка"), ["income", "ООО Ромашка", 900, "CAD"]);
+  assert.deepEqual(reply.asked.find(([, name]) => name === "ООО Ромашка"), ["income", "ООО Ромашка", "CAD"]);
 
   const state = async (item) => {
     const row = await world.row(item);
@@ -228,7 +233,7 @@ test("AI is asked once per payee, for a category and nothing else", async () => 
   assert.deepEqual((await sort()).asked, []);
   await bank.sync([], { modified: Object.values(items).flat().map((item) => ({ ...item, date: daysAgo(9) })) });
   await check();
-  assert.deepEqual((await sort()).asked.map(([, name]) => name).filter((name) => name !== "X-99120"), [],
+  assert.deepEqual((await sort()).asked.map(([, name]) => name).filter((name) => name !== "X-…"), [],
     "only a payment the bank has changed is tried again");
 
   // The next payment of a payee that AI has sorted needs neither AI nor the app.
@@ -236,6 +241,29 @@ test("AI is asked once per payee, for a category and nothing else", async () => 
   await bank.sync([next]);
   assert.deepEqual(await state(next), ["groceries", "consumer_spend", "spending", "not_required"]);
   assert.deepEqual((await sort()).asked, []);
+});
+
+test("AI sorts nothing without the user's yes, and the bank syncs either way", async () => {
+  const [before, refused, later] = [from("Kiosk 1", 11), from("Kiosk 2", 12), from("Kiosk 3", 13)];
+  const refuse = async () => {
+    const reply = await world.call("sort-bank-payments", {}, bank.user);
+    assert.deepEqual([reply.status, reply.body.code], [403, "AI_PROCESSING_OFF"]);
+  };
+  await bank.sync([before]);
+  await refuse(); // never asked
+  await letAi(bank.user, false);
+  await bank.sync([refused, from("Metro", 8, { label: "FOOD_AND_DRINK_GROCERIES" })]);
+  await refuse();
+  // Everything is there and counts, and the user can explain it without AI.
+  assert.deepEqual(await world.totals(bank.user), { spending: 11 + 12 + 8, income: 0 });
+  assert.equal((await ask(bank.user)).question_count, 2);
+  await answer(before, "consumer_spend");
+  await bank.sync([later]);
+  assert.deepEqual(await world.totals(bank.user), { spending: 11 + 12 + 8 + 13, income: 0 });
+  assert.equal((await sort({ "Kiosk 1": "shopping", "Kiosk 2": "shopping", "Kiosk 3": "shopping" })).sorted, 3);
+  await letAi(bank.user, false);
+  await bank.sync([from("Kiosk 4", 14)]);
+  await refuse();
 });
 
 test("the user's word goes before AI's, whichever came first", async () => {
@@ -268,6 +296,7 @@ test("when AI fails, payments go on counting and are tried again", async () => {
   const item = from("Kiosk", 14);
   await bank.sync([item]);
   world.reports.length = 0;
+  await letAi(bank.user, true);
   world.model = () => { throw new Error("no answer"); };
   const reply = await world.call("sort-bank-payments", {}, bank.user);
   assert.deepEqual([reply.status, reply.body], [200, { success: true, sorted: 0, hasMore: false }]);

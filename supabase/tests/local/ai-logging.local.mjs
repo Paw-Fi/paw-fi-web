@@ -164,6 +164,31 @@ test("ai-logging: a capture naming a Space the caller does not belong to yields 
   assert.deepEqual(await rowsOf(outsider.id), []);
 });
 
+test("ai-logging: with AI turned off no text reaches the model, for this account and on every device, until it is turned on again", { timeout: 180_000 }, async () => {
+  const [user, other] = [await actor(), await actor()];
+  const marker = stub.marker();
+  stub.model.script(marker, { read: reading([{ type: "expense", amount: 12, category: "groceries", explicitFields: ["amount"] }]) });
+  const body = (who) => capture(who, { text: `Хлеб 12 EUR ${marker}`, currency: "EUR" });
+  const choose = async (who, allowed) => {
+    const { data, error } = await who.client.rpc("set_ai_processing_choice_v1", { p_is_allowed: allowed, p_disclosure_version: "2026-12-30.v1" });
+    assert.equal(error, null, JSON.stringify(error));
+    assert.deepEqual([data.user_id, data.is_allowed], [who.id, allowed]);
+  };
+  await choose(user, false);
+  assert.equal((await refused(user, "analyze-expense", body(user), 403)).code, "AI_PROCESSING_OFF");
+  assert.equal(readsFor(marker), 0);
+  // The choice is theirs alone: another account neither sees nor changes it.
+  assert.deepEqual((await other.client.from("ai_processing_choices").select("*")).data, []);
+  const forged = await other.client.from("ai_processing_choices")
+    .upsert({ user_id: user.id, is_allowed: true, disclosure_version: "2026-12-30.v1" });
+  assert.equal(forged.error?.code, "42501");
+  assert.equal((await user.client.from("ai_processing_choices").select("is_allowed").single()).data.is_allowed, false);
+
+  await choose(user, true);
+  assert.equal((await ok(user, "analyze-expense", body(user))).data.items[0].amount, 12);
+  assert(readsFor(marker) >= 2);
+});
+
 test("ai-logging: a streamed Korean capture reports progress, then the verified transaction, and the save stores it once", { timeout: 180_000 }, async () => {
   const user = await actor();
   const marker = stub.marker();

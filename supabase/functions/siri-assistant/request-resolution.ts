@@ -2,6 +2,7 @@ import { canonicalCalendarDate } from "../shared/date-normalization.ts";
 import { parseFinancialPeriodRangeUtc } from "../shared/budgets-helpers.ts";
 import { formatDateInTimeZone } from "../shared/bot/date-utils.ts";
 import { readChatFinance } from "../shared/bot/finance-rpc.ts";
+import { readAiProcessingChoice } from "../shared/ai-processing-choice.ts";
 import { buildAiResponseLanguageInstruction } from "../shared/ai-response-language.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import { runWithTimeout } from "../shared/async-timeout.ts";
@@ -260,7 +261,9 @@ export async function resolveSiriRequest(params: {
     language: string;
     financialStartDay: number;
   };
-  supabase: Parameters<typeof readChatFinance>[0];
+  supabase:
+    & Parameters<typeof readChatFinance>[0]
+    & Parameters<typeof readAiProcessingChoice>[0];
   userId: string;
   /** A budget whose currency was neither said nor saved. */
   needsCurrency?: boolean;
@@ -425,6 +428,13 @@ export async function resolveSiriRequest(params: {
       selected.spaceId = exactSpaces[0].id;
       usesInterpretation = false;
     } else {
+      if (
+        (await readAiProcessingChoice(params.supabase, params.userId)) === false
+      ) {
+        throw new SiriResolutionError(
+          botMessage("aiProcessingOff", profile.language),
+        );
+      }
       const legacyPeriod = selected;
       selected = await interpret(
         {

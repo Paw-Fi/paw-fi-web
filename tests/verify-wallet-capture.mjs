@@ -83,6 +83,7 @@ export async function walletCapture(options = {}) {
     }
     if (name === "subscriptions")
       return { data: { plan: "lifetime", status: "active" }, error: null };
+    if (name === "ai_processing_choices") return { data: null, error: null };
     if (name === "user_contacts" && operation === "select")
       return {
         data: { id: "contact-1", preferred_currency: "MYR", preferred_timezone: "Asia/Kuala_Lumpur" },

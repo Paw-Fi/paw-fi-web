@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
+import {
+  aiProcessingOffBody,
+  readAiProcessingChoice,
+} from "../shared/ai-processing-choice.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import {
@@ -512,6 +516,15 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
           },
         },
       );
+    }
+    if ((await readAiProcessingChoice(supabaseClient, userId)) === false) {
+      return new Response(JSON.stringify(aiProcessingOffBody()), {
+        status: 403,
+        headers: {
+          ...getCorsHeaders(req.headers.get("Origin") || undefined),
+          "Content-Type": "application/json",
+        },
+      });
     }
 
     if (mode === "household") {

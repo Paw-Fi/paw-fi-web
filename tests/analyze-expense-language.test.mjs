@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
+import * as aiProcessingChoice from "../supabase/functions/shared/ai-processing-choice.ts";
 import { resolveAiResponseLanguage } from "../supabase/functions/shared/ai-response-language.ts";
 import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
 import { isRetryableGeminiError } from "../supabase/functions/shared/gemini-retry.ts";
@@ -31,6 +32,8 @@ function harness({
   // The household's member rows and their public profiles.
   members = [],
   profiles = [],
+  // What the user has decided about AI; null: never asked.
+  aiChoice = null,
 } = {}) {
   let handler;
   const queries = [];
@@ -52,6 +55,8 @@ function harness({
         limit: () => builder,
         maybeSingle: async () => table === "household_members"
           ? { data: member ? { id: "membership" } : null, error: null }
+          : table === "ai_processing_choices"
+          ? { data: aiChoice === null ? null : { is_allowed: aiChoice }, error: null }
           : {
             data: { preferred_language: preferredLanguage, preferred_timezone: "Asia/Tokyo" },
             error: preferenceError ?? null,
@@ -82,6 +87,7 @@ function harness({
       prewarmVertexAccessToken: () => {},
     },
     "../shared/cors.ts": { corsHeaders: {}, withCors: (handler) => handler },
+    "../shared/ai-processing-choice.ts": aiProcessingChoice,
     "../shared/analyze-core.ts": {},
     "../shared/merchant-regional-selection.ts": { normalizePreferredTimezone: (value) => value },
     "../shared/analyzed-merchant-enrichment.ts": {
@@ -218,6 +224,18 @@ test("a failed preference read returns a retryable error without calling AI", as
   assert.equal(response.status, 503);
   assert.equal((await response.json()).code, "AI_TEMPORARILY_UNAVAILABLE");
   assert.equal(fixture.contexts.length, 0);
+});
+
+test("with AI turned off nothing is analysed, in any form", async () => {
+  for (const [body, search] of [[{}, ""], [{}, "?stream=true"], [{ interactive: { version: 1, answers: [] } }, ""]]) {
+    const fixture = harness({ aiChoice: false });
+    const response = await fixture.analyze(body, search);
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, "AI_PROCESSING_OFF");
+    assert.deepEqual([fixture.contexts.length, fixture.analyses.length, fixture.enriched.length], [0, 0, 0]);
+  }
+  // A yes and never having been asked let the user start an analysis.
+  assert.equal((await harness({ aiChoice: true }).analyze()).status, 200);
 });
 
 test("authenticated camera analysis forwards the original receipt and selected defaults", async () => {

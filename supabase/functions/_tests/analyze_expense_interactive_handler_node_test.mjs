@@ -89,6 +89,14 @@ function fixture({
       },
     },
     from(table) {
+      if (table === "ai_processing_choices") {
+        const choice = {
+          select: () => choice,
+          eq: () => choice,
+          maybeSingle: async () => ({ data: null, error: null }),
+        };
+        return choice;
+      }
       assert.equal(table, "user_contacts");
       let currencyRead = false;
       const query = {

@@ -30,6 +30,10 @@ import {
   validatePocketProposals,
   withEvidenceCategories,
 } from "./review-proposals.ts";
+import {
+  aiProcessingOffBody,
+  readAiProcessingChoice,
+} from "../shared/ai-processing-choice.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import {
@@ -1579,6 +1583,10 @@ const handleReviewRequest = withEdgeErrorReporting(
       );
     }
     logReviewEvent(requestId, "entitlement_granted");
+    stage = "check_ai_choice";
+    if ((await readAiProcessingChoice(supabase, auth.userId)) === false) {
+      return jsonResponse(aiProcessingOffBody(), 403);
+    }
     const userScopedSupabase = createClient(url, serviceKey, {
       auth: {
         autoRefreshToken: false,

@@ -5,6 +5,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
 import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
+import * as aiProcessingChoice from "../supabase/functions/shared/ai-processing-choice.ts";
 import * as walletCapture from "../supabase/functions/shared/wallet-capture.ts";
 import * as plusEntitlement from "../supabase/functions/shared/plus-entitlement.ts";
 import { isAccountInScope } from "../supabase/functions/shared/accounts.ts";
@@ -132,6 +133,11 @@ async function fixture(options = {}) {
           const limited = rowLimit === undefined ? matches : matches.slice(0, rowLimit);
           return { data: single ? (limited[0] ?? null) : limited, error: null };
         }
+        if (table === "ai_processing_choices")
+          return {
+            data: options.aiOff ? { is_allowed: false } : null,
+            error: null,
+          };
         if (table === "user_contacts")
           return {
             data: {
@@ -287,6 +293,7 @@ async function fixture(options = {}) {
     is_archived: false,
   });
   const implementations = {
+    ...aiProcessingChoice,
     ...walletCapture,
     SAVED_NOT_ACCESSIBLE,
     ...identity,
@@ -666,6 +673,24 @@ for (const source of [
     assert.equal(f.enrichments, 0);
   });
 }
+
+test("with AI turned off a payment is saved as it came, with the user's own rules and without AI", async () => {
+  for (const [hint, category] of [[undefined, "other"], ["groceries", "car repairs"]]) {
+    const f = await fixture({
+      claim: claimed, aiOff: true, reviewCategory: "dining out", remaps: [remap("groceries", "car repairs")],
+    });
+    const result = await f.send("ios_wallet_shortcut", {
+      transaction: {
+        merchantName: "佐藤商店", amount: 12.99, currency: "MYR", date: "2026-10-21",
+        ...(hint ? { categoryHint: hint, categoryHintVerified: true } : {}),
+      },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual([f.inserts.length, f.inserts[0].amount_cents, f.inserts[0].merchant], [1, 1299, "佐藤商店"]);
+    assert.deepEqual([f.categoryReviews, f.enrichments, f.modelRequests.length], [0, 0, 0]);
+    if (!hint) assert.equal(f.inserts[0].category, category);
+  }
+});
 
 test("a late payment does not stop payment capture; a period that ended unpaid does", async () => {
   const day = 24 * 60 * 60 * 1000;

@@ -18,6 +18,7 @@ export const importUnavailableReasons = {
   senderNotWhitelisted: "sender_not_whitelisted",
   importDisabled: "import_disabled",
   subscriptionRequired: "subscription_required",
+  aiProcessingOff: "ai_processing_off",
   senderNotVerified: "sender_not_verified",
   noSupportedContent: "no_supported_content",
   // More transactions need a review than one review can hold.
@@ -157,6 +158,17 @@ function resolveContent(
         action: t("Subscribe to Moneko Plus to continue importing emails."),
         actionUrl: PRICING_URL,
         actionLabel: t("View Moneko Plus plans"),
+      };
+    case importUnavailableReasons.aiProcessingOff:
+      return {
+        subject: t("Turn on AI in Moneko to import emails"),
+        heading: t("AI is turned off"),
+        message: t(
+          "Moneko reads emails with AI, and AI is turned off for your account.",
+        ),
+        action: t(
+          "Open Moneko, go to Settings, and turn on AI processing. Then forward the email again.",
+        ),
       };
     case importUnavailableReasons.senderNotVerified:
       return {

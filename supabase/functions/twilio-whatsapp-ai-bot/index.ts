@@ -45,6 +45,10 @@ import {
   resolveInternalFunctionKeyWithSource,
 } from "../shared/auth.ts";
 import {
+  aiProcessingOffBody,
+  readAiProcessingChoice,
+} from "../shared/ai-processing-choice.ts";
+import {
   reportBotBackendError,
 } from "../shared/bot/error-reporting.ts";
 import {
@@ -639,6 +643,9 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
     }
     const userId = userData.user.id;
     recordEdgeErrorAffectedUser(userId);
+    if ((await readAiProcessingChoice(supabase, userId)) === false) {
+      return jsonResponse(aiProcessingOffBody(), 403);
+    }
 
     // Nothing has been claimed or changed yet, so the client keeps the
     // message and sends it again with the same id.
@@ -1639,6 +1646,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
 
   // What the turn reads from what the context lookup returned starts here and
   // is awaited where it is used, so these reads run together.
+  const aiChoiceRead = startBotRead(readAiProcessingChoice(supabase, userId));
   const categoryContextRead = startBotRead(
     loadBotCategoryContext({ supabase, userId }),
   );
@@ -1667,6 +1675,23 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
         debugLog(WHATSAPP_DEBUG, "preferred currency refresh failed", { error }),
     });
 
+  if ((await aiChoiceRead) === false) {
+    await sendWhatsAppMessage(
+      twilioAccountSid,
+      twilioAuthToken,
+      to,
+      from,
+      botMessage("aiProcessingOff", userLang),
+    );
+    if (idempotencyKey) {
+      await updateTwilioIdempotency(supabase, idempotencyKey, {
+        status: "done",
+        delivery: "api",
+        response_text: "ai_processing_off",
+      });
+    }
+    return xmlResponse(buildTwimlMessage(null));
+  }
   const categoryContext = await categoryContextRead;
 
   // 3. Session Management - use session from context or create new

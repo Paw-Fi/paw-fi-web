@@ -17,8 +17,8 @@
 -- get_mobile_bank_connection_sync_snapshot also answers the owner and admins of
 -- a Space: they may reconnect a member's bank, and see how its sync goes.
 --
--- Before anybody is asked, sort-bank-payments may ask AI for a category, on a
--- device whose user has agreed to it (get_unsorted_bank_payments_v1 and
+-- Before anybody is asked, sort-bank-payments may ask AI for a category, if the
+-- user has agreed to it (get_unsorted_bank_payments_v1 and
 -- save_ai_bank_categories_v1). That names a purchase or an income. It never says
 -- that money only moved, because such money counts as nothing. 'has_unsorted'
 -- tells the apps that it has something to do.
@@ -197,9 +197,7 @@ returns table (
   type text,
   merchant text,
   raw_text text,
-  amount_cents bigint,
-  currency text,
-  date date
+  currency text
 )
 language sql
 stable
@@ -233,9 +231,7 @@ as $$
     case unsorted.analytics_direction when 'in' then 'income' else 'expense' end,
     (array_agg(unsorted.merchant order by unsorted.date desc, unsorted.id))[1],
     (array_agg(unsorted.raw_text order by unsorted.date desc, unsorted.id))[1],
-    (array_agg(unsorted.amount_cents order by unsorted.date desc, unsorted.id))[1],
-    (array_agg(unsorted.currency order by unsorted.date desc, unsorted.id))[1],
-    max(unsorted.date)
+    (array_agg(unsorted.currency order by unsorted.date desc, unsorted.id))[1]
   from unsorted
   group by unsorted.household_id, unsorted.analytics_direction, unsorted.payee
   order by max(unsorted.date) desc, unsorted.payee

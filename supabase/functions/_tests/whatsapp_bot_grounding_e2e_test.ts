@@ -111,6 +111,27 @@ async function runWebhookTurn(turn: ChatTurn): Promise<Outcome> {
   return outcome;
 }
 
+e2e(
+  "whatsapp e2e: with AI turned off the message is not read by AI, and the user is told",
+  async () => {
+    const turn: ChatTurn = {
+      userText: USER_TEXT,
+      model: [],
+      verifier: [],
+      tables: { ai_processing_choices: [{ is_allowed: false }] },
+    };
+    const message = await runWebhookTurn(turn);
+    assertEquals(message.whatsappMessages, [botMessage("aiProcessingOff", "es")]);
+    const app = await runAppTurn(turn);
+    assertEquals(app.status, 403);
+    assertEquals((app.reply as { code?: string }).code, "AI_PROCESSING_OFF");
+    for (const outcome of [message, app]) {
+      assertEquals(outcome.modelPrompts, []);
+      assertEquals(outcome.saveCalls, []);
+    }
+  },
+);
+
 // ------------------------------------------------------------ in-app chat
 
 e2e(

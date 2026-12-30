@@ -26,6 +26,10 @@ import {
   NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
 } from "../shared/android-notification-classifier.ts";
 import {
+  aiProcessingOffBody,
+  readAiProcessingChoice,
+} from "../shared/ai-processing-choice.ts";
+import {
   assertAccountInScope,
   assertScopeAccess,
   getAccountOrNull,
@@ -734,6 +738,9 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     const subscriptionRead = startRead("subscription", () =>
       loadLatestSubscriptionForUser(client, userId),
     );
+    const aiChoiceRead = startRead("ai_choice", () =>
+      readAiProcessingChoice(client, userId),
+    );
     const contactRead = startRead("contact_context", async () => {
       const { data, error } = await client
         .from("user_contacts")
@@ -778,6 +785,11 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
         );
       }
       return respond(jsonSubscriptionRequired("wallet capture"), 403);
+    }
+
+    setStage("ai_choice");
+    if ((await aiChoiceRead) === false) {
+      return respond(aiProcessingOffBody(), 403);
     }
 
     setStage("contact_context");

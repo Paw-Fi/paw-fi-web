@@ -1,15 +1,21 @@
 // Supabase Edge Function: sort-bank-payments
 // Finds a category for bank payments whose bank named none. The apps call it
-// after a sync, only on a device whose user has agreed to AI.
+// after a sync. Without the user's clear yes to AI it does nothing, and
+// everything else about their banks works the same.
 //
-// AI is asked once per payee and only about the category. It cannot change an
-// amount, a date or a direction, and it is not offered the categories of money
-// that only moved: such money counts as nothing, and a guess must not decide
-// that. What looks like a transfer stays a question for the user.
+// AI is asked once per payee and only about the category, and it is told no
+// more than that takes (ai-payload.ts). It cannot change an amount, a date or a
+// direction, and it is not offered the categories of money that only moved:
+// such money counts as nothing, and a guess must not decide that. What looks
+// like a transfer stays a question for the user.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
 import { isGenericAiCategory } from "../shared/ai-category-policy.ts";
+import {
+  aiProcessingOffBody,
+  readAiProcessingChoice,
+} from "../shared/ai-processing-choice.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { applyUserCategories } from "../shared/bank-payment-categories.ts";
 import { loadCategoryContext } from "../shared/category-resolution.ts";
@@ -21,6 +27,7 @@ import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
 } from "../shared/vertex-ai-chat.ts";
+import { bankPaymentForAi } from "./ai-payload.ts";
 
 const FUNCTION_NAME = "sort-bank-payments";
 const PAYEES_PER_RUN = 96;
@@ -39,9 +46,7 @@ interface UnsortedPayee {
   type: "expense" | "income";
   merchant: string | null;
   raw_text: string | null;
-  amount_cents: number;
   currency: string;
-  date: string;
 }
 
 interface Answer {
@@ -87,6 +92,9 @@ Deno.serve(
         );
       }
       const userId = auth.userId;
+      if ((await readAiProcessingChoice(supabase, userId)) !== true) {
+        return json(aiProcessingOffBody(), 403);
+      }
 
       const { data, error } = await supabase.rpc(
         "get_unsorted_bank_payments_v1",
@@ -159,14 +167,7 @@ async function askAi(
     parts.map((part) =>
       classifyTransactionCategories({
         genAI,
-        items: part.map((payee) => ({
-          type: payee.type,
-          description: payee.raw_text ?? "",
-          merchant: payee.merchant ?? undefined,
-          amount: payee.amount_cents / 100,
-          currency: payee.currency,
-          date: payee.date,
-        })),
+        items: part.map(bankPaymentForAi),
         expenseCategories,
         incomeCategories,
         budgetMs: MODEL_BUDGET_MS,

@@ -104,6 +104,21 @@ e2e(
 );
 
 e2e(
+  "e2e: with AI turned off the message is not read by AI, and the user is told",
+  async () => {
+    const outcome = await runTurn({
+      userText: "Baluard, 1,45 €, 17/11/2026",
+      model: [],
+      verifier: [],
+      tables: { ai_processing_choices: [{ is_allowed: false }] },
+    });
+    assertEquals(outcome.sent, [botMessage("aiProcessingOff", "es")]);
+    assertEquals(outcome.modelPrompts, []);
+    assertEquals(outcome.saveCalls, []);
+  },
+);
+
+e2e(
   "e2e: a save claimed without any tool call is corrected into a real save",
   async () => {
     const outcome = await runTurn({

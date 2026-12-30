@@ -462,6 +462,7 @@ Deno.test(
     let suppliedPrompt = "";
     let noEvidence = false;
     let modelCalls = 0;
+    let aiChoice: { is_allowed: boolean }[] = [];
     let invalidAnswers = 0;
     let legacyHistory = false;
     const prompts: string[] = [];
@@ -552,6 +553,9 @@ Deno.test(
       if (url.pathname === "/auth/v1/user") return reply({ id: actor });
       if (url.pathname.endsWith("/subscriptions")) {
         return reply({ plan: "lifetime", status: "active" });
+      }
+      if (url.pathname.endsWith("/ai_processing_choices")) {
+        return reply(aiChoice);
       }
       if (url.pathname.endsWith("/user_contacts")) {
         assert(
@@ -806,6 +810,12 @@ Deno.test(
         );
         assert(!JSON.stringify(suppliedContext).includes("hidden-rpc-"));
       }
+      aiChoice = [{ is_allowed: false }];
+      const refused = await handler(request());
+      assert(refused.status === 403);
+      assert((await refused.json()).code === "AI_PROCESSING_OFF");
+      assert(modelCalls === 3, "With AI turned off the model is not called");
+      aiChoice = [{ is_allowed: true }];
       noEvidence = true;
       const response = await handler(request());
       assert(response.status === 409);

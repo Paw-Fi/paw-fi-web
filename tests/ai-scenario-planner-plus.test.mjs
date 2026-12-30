@@ -12,7 +12,7 @@ const SPACE = "22222222-2222-4222-8222-222222222222";
 const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
 const past = new Date(Date.now() - 86_400_000).toISOString();
 
-async function planner({ subscription = null, subscriptionError = null, rows = {} } = {}) {
+async function planner({ subscription = null, subscriptionError = null, aiChoice = null, rows = {} } = {}) {
   const aiCalls = [];
   const prompts = [];
   const reports = [];
@@ -24,6 +24,7 @@ async function planner({ subscription = null, subscriptionError = null, rows = {
           ? { data: null, error: subscriptionError }
           : { data: subscription, error: null };
       }
+      if (q.table === "ai_processing_choices") return { data: aiChoice, error: null };
       if (q.table === "household_members") return { data: { user_id: USER }, error: null };
       if (rows[q.table]) {
         const matches = (row) =>
@@ -126,6 +127,19 @@ test("a free user is refused with 403 SUBSCRIPTION_REQUIRED before any data read
       assert.deepEqual(client.queries[0].filters, { user_id: USER });
       assert.deepEqual(aiCalls, []);
     }
+  }
+});
+
+test("with AI turned off a Plus user's finances are not even read", async () => {
+  for (const body of [personal, space]) {
+    const { send, client, aiCalls } = await planner({
+      subscription: { plan: "lifetime", status: "active", current_period_end: null },
+      aiChoice: { is_allowed: false },
+    });
+    const response = await send(body);
+    assert.deepEqual([response.status, response.body.code], [403, "AI_PROCESSING_OFF"]);
+    assert.deepEqual(client.queries.map((q) => q.table), ["subscriptions", "ai_processing_choices"]);
+    assert.deepEqual(aiCalls, []);
   }
 });
 

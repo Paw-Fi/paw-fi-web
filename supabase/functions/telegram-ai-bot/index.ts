@@ -29,6 +29,7 @@ import {
 import {
   resolveInternalFunctionKey,
 } from "../shared/auth.ts";
+import { readAiProcessingChoice } from "../shared/ai-processing-choice.ts";
 import {
   getVertexAiConfigFromEnv,
   prewarmVertexAccessToken,
@@ -898,6 +899,9 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
           : "";
         const earlyReads = userIdForSubscription
           ? {
+            aiChoice: startBotRead(
+              readAiProcessingChoice(supabase, userIdForSubscription),
+            ),
             currency: startBotRead(
               loadUserCurrency({
                 supabase,
@@ -997,6 +1001,23 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         }
 
         const userId = contact.user_id as string;
+        if ((await earlyReads?.aiChoice) === false) {
+          if (
+            !(await sendTelegramMessage(
+              TELEGRAM_BOT_TOKEN,
+              chatId,
+              botMessage("aiProcessingOff", noticeLanguage),
+            ))
+          ) {
+            throw new Error("Failed to deliver the Telegram AI notice");
+          }
+          telegramResponseSent = true;
+          await updateIdempotency(supabase, idempotencyKey, {
+            status: "done",
+            response_text: "ai_processing_off",
+          });
+          return;
+        }
         const userLang = resolvePreferredReplyLanguage(
           contact.preferred_language,
           contact.preferred_currency,

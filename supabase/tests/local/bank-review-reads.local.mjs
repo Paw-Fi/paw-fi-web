@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { anonKey, api, client } from "./actors.mjs";
-import { actor, call, grantPlus, literal, ok, sharedSpace, sqlJson } from "./edge-http.mjs";
+import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sqlJson } from "./edge-http.mjs";
 import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 import { startProviderStub } from "./provider-stub.mjs";
 
@@ -352,7 +352,13 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   await sync({ modified: [from("dinner", 52, "SQ *KIRO 88 TORONTO", kind("FOOD_AND_DRINK", "RESTAURANT"))] });
   assert.deepEqual([await spending(), (await questionsOf(owner)).pairs.length], [all + 97_500, 0], "two payments stay two");
 
-  // AI names a payee the bank did not, once; the user names what is left.
+  // AI names a payee the bank did not, once; the user names what is left. Without their yes it does nothing.
+  const letAi = (allowed) => rpc(owner, "set_ai_processing_choice_v1", { p_is_allowed: allowed, p_disclosure_version: "2026-12-30.v1" });
+  assert.equal((await refused(owner, "sort-bank-payments", {}, 403)).code, "AI_PROCESSING_OFF");
+  await letAi(false);
+  assert.equal((await refused(owner, "sort-bank-payments", {}, 403)).code, "AI_PROCESSING_OFF");
+  assert.deepEqual(ai.requests.filter(({ marker }) => kiosk.startsWith(marker)), []);
+  await letAi(true);
   assert.deepEqual(await ok(owner, "sort-bank-payments", {}), { success: true, sorted: 1, hasMore: false });
   const asked = ai.requests.filter(({ kind: request, marker }) => request === "categorize" && kiosk.startsWith(marker)).length;
   await sync({ added: [from("kiosk-2", 7, kiosk)] });

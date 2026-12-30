@@ -720,6 +720,10 @@ test("(f) the wallet classifier uses the reduced defaults when the learning swit
 
 // ── (g) No new database read with both switches unset ───────────────────────
 
+// Deliberate change: every function that calls AI first reads whether the user
+// lets it (shared/ai-processing-choice.ts).
+const AI_CHOICE = PRODUCTION ? [] : ["select ai_processing_choices"];
+
 const WALLET_CATEGORY_TRIPS = [
   "select user_transaction_categories",
   "select user_hidden_transaction_categories",
@@ -734,6 +738,7 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
   assert.deepEqual(trips(personal.db), [
     "auth getUser",
     "select subscriptions",
+    ...AI_CHOICE,
     "select user_contacts",
     "rpc resolve_default_account",
     "insert idempotency_keys",
@@ -751,7 +756,7 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
   const relayed = await walletCapture();
   assert.equal((await relayed.internalCapture(verifiedHint)).status, 200);
   assert.deepEqual(relayed.categoryTrips(), WALLET_CATEGORY_TRIPS);
-  assert.equal(relayed.db.requests.length, PRODUCTION ? 12 : 13);
+  assert.equal(relayed.db.requests.length, PRODUCTION ? 12 : 14);
   assertNothingNew(relayed.db);
   assert.equal(relayed.model.calls.length, 0);
 
@@ -781,6 +786,7 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
   const together = [
     "auth getUser",
     "select subscriptions",
+    ...AI_CHOICE,
     "select user_contacts",
     "select household_members",
     "select household_members",
@@ -797,7 +803,10 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "rpc finalize_android_wallet_capture_event",
   ];
   assert.deepEqual(trips(shared.db), PRODUCTION ? oneByOne : together);
-  assert.deepEqual([...together, "select expense_split_groups"].sort(), [...oneByOne].sort());
+  assert.deepEqual(
+    [...together, "select expense_split_groups"].sort(),
+    [...oneByOne, ...AI_CHOICE].sort(),
+  );
   assertNothingNew(shared.db);
   assert.equal(shared.categoryModelCalls().length, 1);
 });
@@ -851,7 +860,7 @@ async function analysisHandler(body) {
 }
 // The same reads as before. The caller's own category reads (made with the
 // caller's token) now start before the two contact reads instead of between
-// them; no read was added or removed.
+// them; only the AI choice was added.
 const ANALYSIS_READS = [
   "auth getUser",
   "select user_transaction_categories",
@@ -860,6 +869,7 @@ const ANALYSIS_READS = [
   "select user_category_remaps",
   "select user_category_preferences",
   "select user_contacts",
+  ...AI_CHOICE,
   "select user_contacts",
 ];
 
@@ -894,6 +904,7 @@ test("(g) interactive analysis reads exactly what production reads and gets no r
     "select household_members",
     "select accounts",
     "select user_contacts",
+    ...AI_CHOICE,
     "select user_contacts",
   ]);
   assert.equal(f.seen.analysisCalls, 1);

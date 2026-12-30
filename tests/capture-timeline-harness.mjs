@@ -181,6 +181,8 @@ export async function captureTimeline(options = {}) {
     switch (name) {
       case "subscriptions":
         return row({ plan: "lifetime", status: "active" });
+      case "ai_processing_choices":
+        return row(null);
       case "user_contacts":
         return row({
           id: 1,
@@ -305,7 +307,8 @@ export async function captureTimeline(options = {}) {
       globals: {
         fetch: fetchStub,
         crypto: {
-          randomUUID: () => webcrypto.randomUUID(),
+          // Always the same: the wording of a push follows from its expense.
+          randomUUID: () => "99999999-9999-4999-8999-999999999999",
           getRandomValues: (array) => webcrypto.getRandomValues(array),
           subtle,
         },
