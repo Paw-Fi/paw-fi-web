@@ -250,6 +250,18 @@ const quote = (name) => {
   return `"${name.replaceAll('"', '""')}"`;
 };
 
+/** A column, or a key in it, as PostgREST names one: provider_fields->>date. */
+const field = (name, qualifier = "") => {
+  if (typeof name !== "string") throw new Error(`Bad identifier ${name}`);
+  const [column, ...path] = name.split(/(->>?)/);
+  if (!path.length) return `${qualifier}${quote(column)}`;
+  const keys = path.map((part, index) => (index % 2 ? `'${part.replaceAll("'", "''")}'` : part));
+  return `(${qualifier}${quote(column)}${keys.join("")})`;
+};
+
+/** What the API answers with at most, whatever a request asks for. */
+const MAX_ROWS = 1000;
+
 /** Column types the handlers' extra expense fields are stored with. */
 const inferredType = (value) =>
   typeof value === "boolean"
@@ -320,7 +332,7 @@ async function ensureExpenseColumns(pg, value) {
 
 function whereClause(request, params, qualifier = "") {
   const conditions = [];
-  const column = (name) => `${qualifier}${quote(name)}`;
+  const column = (name) => field(name, qualifier);
   const bind = (value) => {
     params.push(value);
     return `$${params.length}`;
@@ -343,7 +355,7 @@ function whereClause(request, params, qualifier = "") {
       );
     else if (method === "not" && value === "is" && extra === null)
       conditions.push(`${column(name)} is not null`);
-    else if (method === "ilike") conditions.push(`${column(name)} ilike ${bind(value)}`);
+    else if (method === "like" || method === "ilike") conditions.push(`${column(name)} ${method} ${bind(value)}`);
     else if (method === "or")
       conditions.push(
         `(${name.match(/[^,(]+(?:\([^)]*\))?/g).map((part) => {
@@ -371,13 +383,13 @@ function shaping(request) {
       .map(([, name, options]) => {
         const ascending = options?.ascending !== false;
         const nulls = options?.nullsFirst === undefined ? "" : options.nullsFirst ? " nulls first" : " nulls last";
-        return `${quote(name)} ${ascending ? "asc" : "desc"}${nulls}`;
+        return `${field(name)} ${ascending ? "asc" : "desc"}${nulls}`;
       })
       .join(", ")}`;
   const limit = request.filters.find(([method]) => method === "limit");
   const range = request.filters.find(([method]) => method === "range");
-  if (range) sql += ` limit ${Number(range[2]) - Number(range[1]) + 1} offset ${Number(range[1])}`;
-  else if (limit) sql += ` limit ${Number(limit[1])}`;
+  if (range) sql += ` limit ${Math.min(Number(range[2]) - Number(range[1]) + 1, MAX_ROWS)} offset ${Number(range[1])}`;
+  else sql += ` limit ${Math.min(Number(limit?.[1] ?? MAX_ROWS), MAX_ROWS)}`;
   return sql;
 }
 
@@ -390,7 +402,7 @@ function selectList(columns) {
     .filter(Boolean)
     .map((entry) => {
       const [alias, name] = entry.includes(":") ? entry.split(":").map((part) => part.trim()) : [null, entry];
-      return alias ? `${quote(name)} as ${quote(alias)}` : quote(name);
+      return `${field(name)} as ${quote(alias ?? name.split(/->>?/).at(-1))}`;
     })
     .join(", ");
 }
@@ -614,6 +626,7 @@ export function standardScript(pg, extra = () => undefined) {
           "resolve_default_account",
           "finalize_android_wallet_capture_event",
           "release_android_wallet_capture_event",
+          "match_saved_entries_v1",
         ].includes(name)
       )
         return { data: null, error: null };

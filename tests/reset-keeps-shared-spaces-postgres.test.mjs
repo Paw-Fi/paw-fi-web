@@ -578,7 +578,7 @@ test("the offboarding worker ends the connection at Plaid when the account no lo
   const table = (name) => {
     const query = {
       update: (values) => (updates.push([name, values]), query), delete: () => query, select: () => query,
-      eq: () => query, in: () => query,
+      eq: () => query, in: () => query, is: () => query,
       then: (resolve) => resolve({ data: [], error: null }),
     };
     return query;

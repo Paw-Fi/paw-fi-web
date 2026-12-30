@@ -21,6 +21,7 @@ import { createServer } from "node:http";
 //     read: (payload) => ({ decision: "ready", items: [...], sourceReview: {...} }),  // interactive reader
 //     extract: () => [{ type, amount, currency, ... }],                                // add_transactions
 //     review: () => [{ action: "accept", candidate: {...}, reasonCodes: [] }],         // review_email_import
+//     categorize: (transaction, allowed) => "groceries",                               // undefined: the generic one
 //   });
 //   stub.resend.inbound({ text, sentBy, attachments: [{ filename, contentType, body }] }) -> email_id
 //                                                    // sentBy: the domain whose checks passed, null for none
@@ -90,18 +91,20 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
   function answerModel(body, raw) {
     const tools = (body.tools ?? []).flatMap((tool) => tool.functionDeclarations ?? []).map(({ name }) => name);
     const firstText = body.contents?.[0]?.parts?.[0]?.text;
-    if (tools.includes("categorize_transactions")) {
-      // Keeps each transaction's category when it is allowed, else the generic one.
-      const input = JSON.parse(firstText);
-      const allowed = (type) => (type === "income" ? input.incomeCategories : input.expenseCategories) ?? [];
-      const categories = input.transactions.map(({ type, category }) => {
-        const list = allowed(type);
-        return list.includes(category) ? category : list.includes("other") ? "other" : list[0];
-      });
-      return { kind: "categorize", reply: functionCall("categorize_transactions", { categories }) };
-    }
     const marker = markerIn(raw);
     const script = marker ? scripts.get(marker) : null;
+    if (tools.includes("categorize_transactions")) {
+      // The scripted category, else the one the transaction has when it is
+      // allowed, else the generic one.
+      const input = JSON.parse(firstText);
+      const allowed = (type) => (type === "income" ? input.incomeCategories : input.expenseCategories) ?? [];
+      const categories = input.transactions.map((transaction) => {
+        const list = allowed(transaction.type);
+        const category = script?.categorize?.(transaction, list) ?? transaction.category;
+        return list.includes(category) ? category : list.includes("other") ? "other" : list[0];
+      });
+      return { kind: "categorize", marker, reply: functionCall("categorize_transactions", { categories }) };
+    }
     if (tools.includes("add_transactions") && script?.extract) {
       return { kind: "extract", marker, reply: functionCall("add_transactions", { items: script.extract() }) };
     }

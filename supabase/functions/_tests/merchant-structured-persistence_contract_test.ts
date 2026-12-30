@@ -18,7 +18,7 @@ const [
   telegram,
   notification,
   plaid,
-  bankProjection,
+  bankWriter,
   botTurn,
 ] = await Promise.all([
   read("../save-expense/index.ts"),
@@ -31,7 +31,7 @@ const [
   read("../telegram-ai-bot/index.ts"),
   read("../classify-notification-capture/index.ts"),
   read("../shared/plaid-client.ts"),
-  read("../shared/bank-expense-projection.ts"),
+  read("../../migrations/20261229110200_bank_sync_keeps_every_payment.sql"),
   read("../shared/bot/bot-turn.ts"),
 ]);
 
@@ -63,14 +63,14 @@ Deno.test(
 Deno.test(
   "Plaid stores only its explicit merchant_name as structured evidence",
   () => {
-    assertStringIncludes(plaid, "merchant_structured_name?: string | null");
+    assertStringIncludes(plaid, "merchant_structured_name: string | null");
     assertStringIncludes(
       plaid,
       "merchant_structured_name: txn.merchant_name?.trim() || null",
     );
     assertStringIncludes(
-      bankProjection,
-      "merchant_structured_name: record.merchant_structured_name ?? null",
+      bankWriter,
+      "'merchant_structured_name', p_payment -> 'merchant_structured_name'",
     );
     // The same statement, however the formatter wraps it.
     assertEquals(
@@ -79,7 +79,7 @@ Deno.test(
       ),
       true,
     );
-    assertStringIncludes(bank, "record.merchant_structured_name ?? null");
+    assertStringIncludes(bank, "structuredMerchant: string | null;");
     assertStringIncludes(
       bank,
       "merchant_structured_name: candidate.structuredMerchant",

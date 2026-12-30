@@ -15,6 +15,7 @@ import {
 } from "../shared/plaid-access.ts";
 import { enqueuePlaidSyncJob } from "../shared/plaid-sync-jobs.ts";
 import {
+  type BankPayment,
   getPlaidAccounts,
   PLAID_PROVIDER,
   PlaidError,
@@ -33,12 +34,15 @@ import {
   type LinkedWalletRecord,
   loadLinkedWalletsForBankAccounts,
   preparePlaidAccounts,
-  preparePlaidTransactionMutations,
+  preparePlaidPayments,
   sanitizeOptionalUuid,
 } from "../shared/bank-sync.ts";
+import { applyUserCategories } from "../shared/bank-payment-categories.ts";
 import { rebindBankAccountExpensesToWallet } from "../shared/bank-wallet-binding.ts";
-import type { BankExpenseMutationRecord } from "../shared/bank-expense-projection.ts";
-import { refreshPlaidRecurringTemplates } from "../shared/plaid-recurring.ts";
+import {
+  refreshPlaidRecurringTemplates,
+  type SyncProblem,
+} from "../shared/plaid-recurring.ts";
 import {
   PLAID_NO_ACCOUNTS_RELINK_STATE,
   requiresPlaidRelinkForError,
@@ -49,7 +53,9 @@ import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 const MANUAL_SYNC_COOLDOWN_HOURS = 24;
-const POSTGRES_STATEMENT_TIMEOUT_CODE = "57014";
+// Errors that pass by themselves, as is_transient_error_v1 in the database:
+// conflicts, no room, locks, timeouts and restarts, system errors.
+const TRANSIENT_POSTGRES_CLASSES = ["40", "53", "55", "57", "58"];
 const SYNC_LOCK_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 const SYNC_LEASE_NETWORK_RETRY_DELAYS_MS = [250, 750] as const;
 
@@ -70,10 +76,10 @@ interface SyncSummary {
   inserted: number;
   updated: number;
   removed: number;
+  /** New payments the user had already recorded themselves. */
+  matched: number;
   skipped: number;
-  currencyMismatches: number;
   accountsProcessed: number;
-  inactiveTransactionsHidden: number;
   status: "succeeded" | "pending" | "error";
   error?: string;
   errorCode?: string;
@@ -300,7 +306,7 @@ Deno.serve(withEdgeErrorReporting("plaid-sync-transactions", async (req) => {
     const { data: bankAccounts, error: bankAccountError } = await supabase
       .from("bank_accounts")
       .select(
-        "id, bank_connection_id, plaid_account_id, provider_account_id, currency, type, subtype, status, previous_bank_account_ids, history_imported_through",
+        "id, bank_connection_id, plaid_account_id, provider_account_id, currency, type, subtype, status, last_synced_at, previous_bank_account_ids, history_imported_through",
       )
       .in("bank_connection_id", connectionIds);
 
@@ -342,7 +348,6 @@ Deno.serve(withEdgeErrorReporting("plaid-sync-transactions", async (req) => {
     let totalInserted = 0;
     let totalUpdated = 0;
     let totalRemoved = 0;
-    let totalCurrencyMismatches = 0;
     const allAdded: ExpensePreview[] = [];
 
     for (const connection of connections) {
@@ -363,7 +368,6 @@ Deno.serve(withEdgeErrorReporting("plaid-sync-transactions", async (req) => {
       totalInserted += summary.inserted;
       totalUpdated += summary.updated;
       totalRemoved += summary.removed;
-      totalCurrencyMismatches += summary.currencyMismatches;
       allAdded.push(...summary.addedTransactions);
     }
 
@@ -405,7 +409,6 @@ Deno.serve(withEdgeErrorReporting("plaid-sync-transactions", async (req) => {
           inserted: totalInserted,
           updated: totalUpdated,
           removed: totalRemoved,
-          currencyMismatches: totalCurrencyMismatches,
         },
         connections: summaries,
         addedTransactions: allAdded,
@@ -453,10 +456,9 @@ async function syncConnection(params: {
     inserted: 0,
     updated: 0,
     removed: 0,
+    matched: 0,
     skipped: 0,
-    currencyMismatches: 0,
     accountsProcessed: 0,
-    inactiveTransactionsHidden: 0,
     status: "succeeded",
     addedTransactions: [],
     syncStatus: readPlaidSyncStatusMetadata(params.connection.metadata),
@@ -631,123 +633,18 @@ async function syncConnection(params: {
     }
     const accessToken = await decryptSecret(encryptedToken);
 
-    const supportedPlaidAccounts = (await getPlaidAccounts(accessToken)).filter(
-      (account) =>
-        account.type === "depository" ||
-        account.type === "credit" ||
-        (account.type === "loan" &&
-          (account.subtype === "mortgage" || account.subtype === "student")),
-    );
-    syncDatabasePhase = "prepare_plaid_accounts";
-    const refreshedAccounts = await preparePlaidAccounts({
-      supabase: params.supabase,
-      userId: params.userId,
-      bankConnectionId: params.connection.id,
-      accounts: supportedPlaidAccounts,
-    });
-    // An account the user added to an existing link is stored before its
-    // transactions are prepared: storing it links the wallet an earlier link
-    // of it had and names the history that wallet already holds.
-    const knownAccountIds = new Set(
-      Array.from(params.accountMap.values()).map((account) => account.id),
-    );
-    const addedAccounts = refreshedAccounts.payload.filter(
-      (account) => !knownAccountIds.has(String(account.id)),
-    );
-    const addedAccountHistory = new Map<string, Partial<BankAccountRow>>();
-    if (addedAccounts.length > 0) {
-      const { error: addedAccountsError } = await params.supabase
-        .from("bank_accounts")
-        .upsert(addedAccounts, { onConflict: "id" });
-      if (addedAccountsError) throw addedAccountsError;
-      // The insert trigger sets these after the row is returned.
-      const { data: history, error: historyError } = await params.supabase
-        .from("bank_accounts")
-        .select("id, previous_bank_account_ids, history_imported_through")
-        .in("id", addedAccounts.map((account) => account.id));
-      if (historyError) throw historyError;
-      for (const account of history || []) {
-        addedAccountHistory.set(account.id, account);
-      }
-    }
-    const removalScopeAccountIds = Array.from(params.accountMap.values())
-      .filter((account) => account.bank_connection_id === params.connection.id)
-      .map((account) => account.id);
-    const refreshedBankAccountIds = new Set(
-      refreshedAccounts.allRecords.map((account) => account.id),
-    );
-    const inactiveAccountIds = Array.from(params.accountMap.values())
-      .filter(
-        (account) =>
-          account.bank_connection_id === params.connection.id &&
-          (account.status == null || account.status === "active") &&
-          !refreshedBankAccountIds.has(account.id),
-      )
-      .map((account) => account.id);
-    const inactiveAccountIdSet = new Set(inactiveAccountIds);
-    const accountMap = new Map<string, BankAccountRow>(
-      Array.from(params.accountMap.entries())
-        .filter(([key]) => key.startsWith(`${params.connection.id}:`))
-        .map(
-          ([key, account]) =>
-            [
-              key,
-              inactiveAccountIdSet.has(account.id)
-                ? { ...account, status: "inactive" }
-                : account,
-            ] as const,
-        ),
-    );
-    for (const account of refreshedAccounts.allRecords) {
-      const accountKey =
-        `${params.connection.id}:${account.provider_account_id}`;
-      accountMap.set(accountKey, {
-        ...accountMap.get(accountKey),
-        ...account,
-        ...addedAccountHistory.get(account.id),
-        bank_connection_id: params.connection.id,
-      });
-    }
-
-    let cursor: string | undefined =
-      params.cursorOverride === "reset"
-        ? undefined
-        : params.cursorOverride ||
-          params.connection.cursor ||
-          params.connection.plaid_cursor ||
-          undefined;
+    const plaidAccounts = await getPlaidAccounts(accessToken);
     // Plaid cursors belong to the Item, not an individual account. A request
     // started from one account must apply every account update for that Item.
-    const connectionBankAccountIds = Array.from(
-      new Set(
-        Array.from(accountMap.values())
-          .filter(
-            (account) => account.bank_connection_id === params.connection.id,
-          )
-          .map((account) => account.id),
-      ),
-    );
-    const connectionHouseholdId = params.connection.household_id || null;
-    if (
-      params.targetHouseholdId &&
-      params.targetHouseholdId !== connectionHouseholdId
-    ) {
-      throw new Error("Bank connection belongs to a different space");
-    }
-    const effectiveTargetHouseholdId = connectionHouseholdId;
-    syncDatabasePhase = "load_linked_wallets";
-    const linkedWalletsByBankAccountId = await loadLinkedWalletsForBankAccounts(
-      {
-        supabase: params.supabase,
-        userId: params.userId,
-        targetHouseholdId: effectiveTargetHouseholdId,
-        bankAccountIds: connectionBankAccountIds,
-      },
-    );
-    const originalCursor = cursor;
     let paginationRestartCount = 0;
-    const batch = await fetchCompletePlaidSyncBatch({
-      initialCursor: originalCursor,
+    const cursor = params.cursorOverride === "reset"
+      ? undefined
+      : params.cursorOverride ||
+        params.connection.cursor ||
+        params.connection.plaid_cursor ||
+        undefined;
+    const fetchBatch = (initialCursor?: string) => fetchCompletePlaidSyncBatch({
+      initialCursor,
       fetchPage: async (requestCursor) => {
         await extendSyncLease(true);
         return syncPlaidTransactions(accessToken, requestCursor);
@@ -778,6 +675,7 @@ async function syncConnection(params: {
         });
       },
     });
+    let batch = await fetchBatch(cursor);
     if (paginationRestartCount > 0) {
       const { error: paginationEventError } = await params.supabase
         .from("plaid_sync_events")
@@ -791,14 +689,174 @@ async function syncConnection(params: {
       if (paginationEventError) throw paginationEventError;
     }
 
-    const upsertTransactions = Array.from(
-      new Map(
-        [...batch.added, ...batch.modified].map(
+    syncDatabasePhase = "load_waiting_transactions";
+    const waitingTransactions = await loadWaitingTransactions(
+      params.supabase,
+      params.connection.id,
+    );
+    // The bank's latest word on every payment.
+    const groupLatest = () => {
+      const latest = new Map(
+        waitingTransactions.map(
           (transaction) => [transaction.transaction_id, transaction] as const,
         ),
-      ).values(),
+      );
+      for (const { transaction_id } of batch.removed) {
+        latest.delete(transaction_id);
+      }
+      for (const transaction of [...batch.added, ...batch.modified]) {
+        latest.set(transaction.transaction_id, transaction);
+      }
+      return groupByAccount(Array.from(latest.values()));
+    };
+    let grouped = groupLatest();
+
+    // Link offers these kinds of accounts. Another one is taken as well when it
+    // brings payments, and then for good.
+    const supportedPlaidAccounts = plaidAccounts.filter(
+      (account) =>
+        account.type === "depository" ||
+        account.type === "credit" ||
+        (account.type === "loan" &&
+          (account.subtype === "mortgage" || account.subtype === "student")) ||
+        grouped.has(account.account_id) ||
+        params.accountMap.has(
+          `${params.connection.id}:${account.account_id}`,
+        ),
     );
-    const grouped = groupByAccount(upsertTransactions);
+    syncDatabasePhase = "prepare_plaid_accounts";
+    const refreshedAccounts = await preparePlaidAccounts({
+      supabase: params.supabase,
+      userId: params.userId,
+      bankConnectionId: params.connection.id,
+      accounts: supportedPlaidAccounts,
+      transactionCurrencies: new Map(
+        Array.from(grouped, ([plaidAccountId, transactions]) => [
+          plaidAccountId,
+          transactions
+            .map((transaction) =>
+              transaction.iso_currency_code ||
+              transaction.unofficial_currency_code
+            )
+            .find(Boolean) ?? "",
+        ]),
+      ),
+    });
+    // An account the user added to an existing link is stored before its
+    // transactions are prepared: storing it links the wallet an earlier link
+    // of it had and names the history that wallet already holds.
+    const knownAccountIds = new Set(
+      Array.from(params.accountMap.values()).map((account) => account.id),
+    );
+    const addedAccounts = refreshedAccounts.payload.filter(
+      (account) => !knownAccountIds.has(String(account.id)),
+    );
+    const refusedAccountIds = new Set<string>();
+    // Its payments arrive through the user's other link to the same account.
+    const plaidAccountsConnectedTwice = new Set<string>();
+    const problems: SyncProblem[] = [];
+    for (const account of addedAccounts) {
+      const { error } = await params.supabase
+        .from("bank_accounts")
+        .upsert(account, { onConflict: "id" });
+      if (!error) continue;
+      if (isTransientDatabaseError(error)) throw error;
+      refusedAccountIds.add(String(account.id));
+      if (error.code === "23505") {
+        plaidAccountsConnectedTwice.add(String(account.provider_account_id));
+      } else {
+        problems.push({ step: "account", code: error.code, id: null });
+      }
+    }
+    const accountRecords = refreshedAccounts.allRecords.filter(
+      (account) => !refusedAccountIds.has(account.id),
+    );
+    const addedAccountHistory = new Map<string, Partial<BankAccountRow>>();
+    if (addedAccounts.length > refusedAccountIds.size) {
+      // The insert trigger sets these after the row is returned.
+      const { data: history, error: historyError } = await params.supabase
+        .from("bank_accounts")
+        .select("id, previous_bank_account_ids, history_imported_through")
+        .in("id", addedAccounts.map((account) => account.id));
+      if (historyError) throw historyError;
+      for (const account of history || []) {
+        addedAccountHistory.set(account.id, account);
+      }
+    }
+    const removalScopeAccountIds = Array.from(params.accountMap.values())
+      .filter((account) => account.bank_connection_id === params.connection.id)
+      .map((account) => account.id);
+    const refreshedBankAccountIds = new Set(
+      accountRecords.map((account) => account.id),
+    );
+    const inactiveAccountIds = Array.from(params.accountMap.values())
+      .filter(
+        (account) =>
+          account.bank_connection_id === params.connection.id &&
+          (account.status == null || account.status === "active") &&
+          !refreshedBankAccountIds.has(account.id),
+      )
+      .map((account) => account.id);
+    const inactiveAccountIdSet = new Set(inactiveAccountIds);
+    const accountMap = new Map<string, BankAccountRow>(
+      Array.from(params.accountMap.entries())
+        .filter(([key]) => key.startsWith(`${params.connection.id}:`))
+        .map(
+          ([key, account]) =>
+            [
+              key,
+              inactiveAccountIdSet.has(account.id)
+                ? { ...account, status: "inactive" }
+                : account,
+            ] as const,
+        ),
+    );
+    for (const account of accountRecords) {
+      const accountKey =
+        `${params.connection.id}:${account.provider_account_id}`;
+      accountMap.set(accountKey, {
+        ...accountMap.get(accountKey),
+        ...account,
+        ...addedAccountHistory.get(account.id),
+        bank_connection_id: params.connection.id,
+      });
+    }
+
+    // An account can become part of this link later: the user chose it, now or
+    // again, or it came through another link of theirs until that was removed.
+    // The cursor is past what the bank had to say about it, so everything is
+    // read once more.
+    if (
+      cursor &&
+      Array.from(accountMap.values()).some(
+        (account) => isActivePlaidAccount(account) && !account.last_synced_at,
+      )
+    ) {
+      const whole = await fetchBatch();
+      batch = { ...whole, removed: [...batch.removed, ...whole.removed] };
+      grouped = groupLatest();
+    }
+    const removedIds = batch.removed
+      .map((row) => row.transaction_id)
+      .filter(Boolean);
+
+    const connectionBankAccountIds = Array.from(
+      new Set(
+        Array.from(accountMap.values())
+          .filter(
+            (account) => account.bank_connection_id === params.connection.id,
+          )
+          .map((account) => account.id),
+      ),
+    );
+    const connectionHouseholdId = params.connection.household_id || null;
+    if (
+      params.targetHouseholdId &&
+      params.targetHouseholdId !== connectionHouseholdId
+    ) {
+      throw new Error("Bank connection belongs to a different space");
+    }
+    const effectiveTargetHouseholdId = connectionHouseholdId;
     logPlaidAccountMappingDebug({
       connectionId: params.connection.id,
       grouped,
@@ -806,75 +864,65 @@ async function syncConnection(params: {
       accountFilterId: params.accountFilter?.id ?? null,
     });
 
-    for (const plaidAccountId of grouped.keys()) {
-      const account = accountMap.get(
-        `${params.connection.id}:${plaidAccountId}`,
-      );
-      if (!account) {
-        throw new Error(
-          `Plaid sync returned unmapped account ${plaidAccountId}; cursor was not advanced`,
-        );
-      }
-    }
-
-    const expenseInserts: BankExpenseMutationRecord[] = [];
-    const expenseUpdates: BankExpenseMutationRecord[] = [];
+    let payments: BankPayment[] = [];
     const rawTransactions: Array<Record<string, unknown>> = [];
-
-    for (const [plaidAccountId, transactions] of grouped.entries()) {
+    for (const [plaidAccountId, transactions] of grouped) {
       await extendSyncLease();
+      if (plaidAccountsConnectedTwice.has(plaidAccountId)) {
+        summary.skipped += transactions.length;
+        continue;
+      }
       const account = accountMap.get(
         `${params.connection.id}:${plaidAccountId}`,
-      )!;
-
-      const linkedWallet = linkedWalletsByBankAccountId.get(account.id);
-      const resolvedHouseholdId =
-        linkedWallet?.household_id ?? effectiveTargetHouseholdId;
-
-      const isInactiveAccount = !isActivePlaidAccount(account);
-      rawTransactions.push(
-        ...transactions
-          .filter((transaction) => transaction.transaction_id)
-          .map((transaction) => ({
-            bank_connection_id: params.connection.id,
-            bank_account_id: account.id,
-            provider: PLAID_PROVIDER,
-            provider_transaction_id: transaction.transaction_id,
-            payload: transaction,
-          })),
       );
+      rawTransactions.push(
+        ...transactions.map((transaction) => ({
+          bank_account_id: account?.id ?? null,
+          provider_transaction_id: transaction.transaction_id,
+          payload: transaction,
+        })),
+      );
+      // The database keeps them until the bank lists their account.
+      if (!account) continue;
 
-      syncDatabasePhase = "prepare_transaction_mutations";
-      const prepared = await preparePlaidTransactionMutations({
+      syncDatabasePhase = "prepare_payments";
+      const prepared = await preparePlaidPayments({
         supabase: params.supabase,
         userId: params.userId,
         bankAccountId: account.id,
-        householdId: resolvedHouseholdId,
-        accountId: linkedWallet?.id ?? null,
         accountCurrency: account.currency,
-        accountType: account.type,
         transactions,
-        cursorGeneration: params.connection.cursor_generation ?? 0,
-        hideNewTransactions: isInactiveAccount,
         previousBankAccountIds: account.previous_bank_account_ids ?? [],
         historyImportedThrough: account.history_imported_through ?? null,
         onProgress: extendSyncLease,
       });
-
-      expenseInserts.push(...prepared.inserts);
-      expenseUpdates.push(...prepared.updates);
-      summary.skipped += prepared.skipped;
-      if (isInactiveAccount) {
-        summary.inactiveTransactionsHidden += prepared.inserts.filter(
-          (record) => record.deleted_reason === "bank_account_inactive",
-        ).length;
-      }
-      summary.currencyMismatches += prepared.currencyMismatches;
+      payments.push(...prepared);
+      summary.skipped += transactions.length - prepared.length;
+    }
+    try {
+      syncDatabasePhase = "apply_user_categories";
+      payments = await applyUserCategories({
+        supabase: params.supabase,
+        userId: params.userId,
+        householdId: effectiveTargetHouseholdId,
+        payments,
+      });
+    } catch (error) {
+      if (isTransientDatabaseError(error)) throw error;
+      // The payments keep the bank's categories.
+      await reportEdgeFunctionError({
+        functionName: "plaid-sync-transactions",
+        error,
+        severity: "warning",
+        code: "USER_CATEGORIES_NOT_APPLIED",
+        phase: "apply_user_categories",
+        recovery: "degraded",
+        persistence: "partial",
+        userId: params.userId,
+        context: { connection_id: params.connection.id },
+      });
     }
 
-    const removedIds = batch.removed
-      .map((row) => row.transaction_id)
-      .filter(Boolean);
     const providerRemovalAccountIds = batch.removed
       .map((row) => {
         if (!row.account_id) return null;
@@ -920,12 +968,16 @@ async function syncConnection(params: {
         p_bank_connection_id: params.connection.id,
         p_expected_cursor_generation: params.connection.cursor_generation ?? 0,
         p_next_cursor: batch.nextCursor,
-        p_expense_inserts: expenseInserts,
-        p_expense_updates: expenseUpdates,
+        p_expense_inserts: payments,
+        p_expense_updates: [],
         p_removed_provider_transaction_ids: removedIds,
         p_removed_bank_account_ids: isReady ? removedBankAccountIds : [],
         p_processed_bank_account_ids: isReady ? atomicAccountIds : [],
-        p_account_upserts: isReady ? refreshedAccounts.payload : [],
+        p_account_upserts: isReady
+          ? refreshedAccounts.payload.filter(
+              (account) => !refusedAccountIds.has(String(account.id)),
+            )
+          : [],
         p_inactive_bank_account_ids: isReady ? inactiveAccountIds : [],
         p_raw_transactions: rawTransactions,
         p_sync_status: responseSyncStatus
@@ -947,6 +999,7 @@ async function syncConnection(params: {
     summary.inserted = Number(result.inserted || 0);
     summary.updated = Number(result.updated || 0);
     summary.removed = Number(result.removed || 0);
+    summary.matched = Number(result.matched || 0);
     summary.accountsProcessed = Number(result.accounts_processed || 0);
     summary.addedTransactions = Array.isArray(result.inserted_records)
       ? (result.inserted_records as ExpensePreview[])
@@ -954,12 +1007,32 @@ async function syncConnection(params: {
     if (!isReady) {
       summary.status = "pending";
     }
-    cursor = batch.nextCursor;
+    problems.push(...((result.problems || []) as SyncProblem[]));
+    // A payment that waits was reported when it failed first.
+    const waitingIds = new Set(
+      waitingTransactions.map((transaction) => transaction.transaction_id),
+    );
+    await reportSyncProblems(
+      params,
+      problems.filter(({ step, id }) =>
+        !(step === "payment" && id && waitingIds.has(id))
+      ),
+    );
 
     await auditUpdate({
       skipped_transactions: summary.skipped,
     });
 
+    // After the batch, which gives a new account its wallet.
+    syncDatabasePhase = "load_linked_wallets";
+    const linkedWalletsByBankAccountId = await loadLinkedWalletsForBankAccounts(
+      {
+        supabase: params.supabase,
+        userId: params.userId,
+        targetHouseholdId: effectiveTargetHouseholdId,
+        bankAccountIds: connectionBankAccountIds,
+      },
+    );
     if (isReady) {
       try {
         syncDatabasePhase = "rebind_linked_expenses";
@@ -1022,6 +1095,7 @@ async function syncConnection(params: {
             event_type: "recurring_refreshed",
             payload: recurringResult,
           });
+        await reportSyncProblems(params, recurringResult.problems);
         if (recurringEventError) {
           console.warn(
             "[plaid-sync] Failed to record recurring refresh event",
@@ -1170,16 +1244,16 @@ async function syncConnection(params: {
       return summary;
     }
 
-    if (errorCode === POSTGRES_STATEMENT_TIMEOUT_CODE) {
+    if (errorCode !== "40001" && isTransientDatabaseError(error)) {
       summary.errorCode = "SYNC_DATABASE_TIMEOUT";
-      summary.error = "Bank sync database work timed out and will retry";
+      summary.error = "Bank sync database work was interrupted and will retry";
       await auditUpdate({
         status: "failed",
         error_message: summary.error,
         error_code: errorCode,
         finished_at: new Date().toISOString(),
       });
-      // The timed-out statement rolled back and the job queue retries.
+      // The statement rolled back and the job queue retries.
       await reportEdgeFunctionError({
         functionName: "plaid-sync-transactions",
         error,
@@ -1318,7 +1392,7 @@ async function syncConnection(params: {
       })
       .eq("id", params.connection.id);
     // The bank's seven-day notice stays until the user has signed in again:
-    // the next good sync knows it by this code (apply_plaid_sync_batch_v1).
+    // the next good sync knows it by this code (apply_plaid_sync_batch_v2).
     await params.supabase
       .from("bank_connections")
       .update({ error_code: errorCode })
@@ -1391,6 +1465,65 @@ function isTransientSyncTransportError(error: unknown): boolean {
       ? String((error as { code?: unknown }).code || "")
       : "";
   return code.length === 0 && isTransientBankNetworkError(error);
+}
+
+function isTransientDatabaseError(error: unknown): boolean {
+  if (error instanceof PlaidError) return false;
+  const code = String((error as { code?: unknown } | null)?.code ?? "");
+  return code
+    ? TRANSIENT_POSTGRES_CLASSES.includes(code.slice(0, 2))
+    : isTransientBankNetworkError(error);
+}
+
+/**
+ * Payments that could not be stored so far. Every sync tries them again, except
+ * those in crypto coins and the like: only the bank can say something new there.
+ */
+async function loadWaitingTransactions(
+  supabase: any,
+  connectionId: string,
+): Promise<PlaidTransaction[]> {
+  const { data, error } = await supabase
+    .from("bank_transaction_raw")
+    .select("payload")
+    .eq("bank_connection_id", connectionId)
+    .eq("provider", PLAID_PROVIDER)
+    .not("failed_at", "is", null)
+    .neq("failure_code", "unsupported_currency")
+    .order("failed_at")
+    .limit(1000);
+  if (error) throw error;
+  return ((data || []) as Array<{ payload: PlaidTransaction | null }>)
+    .map((row) => row.payload)
+    .filter((payload): payload is PlaidTransaction =>
+      Boolean(payload?.transaction_id)
+    );
+}
+
+/** Kinds and numbers only: the event log of the sync has the details. */
+async function reportSyncProblems(
+  params: { userId: string; connection: BankConnectionRow },
+  problems: SyncProblem[],
+): Promise<void> {
+  if (!problems.length) return;
+  const counts: Record<string, number> = {};
+  for (const { step, code } of problems) {
+    counts[`${step}:${code}`] = (counts[`${step}:${code}`] ?? 0) + 1;
+  }
+  await reportEdgeFunctionError({
+    functionName: "plaid-sync-transactions",
+    error: new Error("A bank sync could not do everything"),
+    severity: problems.some(({ step }) => step === "payment")
+      ? "error"
+      : "warning",
+    code: "SYNC_PARTLY_DONE",
+    phase: "apply_atomic_sync_batch",
+    retryable: true,
+    recovery: "retrying",
+    persistence: "partial",
+    userId: params.userId,
+    context: { connection_id: params.connection.id, problems: counts },
+  });
 }
 
 function formatUnknownErrorMessage(error: unknown): string {
@@ -1517,10 +1650,10 @@ function groupByAccount(
 ): Map<string, PlaidTransaction[]> {
   const grouped = new Map<string, PlaidTransaction[]>();
   transactions.forEach((txn) => {
-    if (!txn.account_id) return;
-    const collection = grouped.get(txn.account_id) || [];
+    const accountId = txn.account_id || "";
+    const collection = grouped.get(accountId) || [];
     collection.push(txn);
-    grouped.set(txn.account_id, collection);
+    grouped.set(accountId, collection);
   });
   return grouped;
 }
@@ -1539,6 +1672,8 @@ interface BankAccountRow {
   subtype?: string | null;
   status?: string | null;
   user_id?: string;
+  /** Null while a sync has yet to read what the bank had to say about it. */
+  last_synced_at?: string | null;
   previous_bank_account_ids?: string[] | null;
   history_imported_through?: string | null;
 }

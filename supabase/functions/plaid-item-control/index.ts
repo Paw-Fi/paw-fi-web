@@ -32,7 +32,7 @@ import {
   resolvePlaidRelinkStateForError,
 } from "../shared/plaid-update-mode.ts";
 import {
-  loadLinkedWalletsForBankAccounts,
+  ensureBankWallets,
   preparePlaidAccounts,
   sanitizeOptionalUuid,
 } from "../shared/bank-sync.ts";
@@ -590,8 +590,8 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
         reactivateExistingAccounts: true,
       });
       // A new sign-in repairs the link, nobody chooses accounts in it. The
-      // account of a deleted wallet stays off: the apps create a wallet for
-      // every account they get without one.
+      // account of a deleted wallet stays off: every active account gets a
+      // wallet.
       const deletedWalletAccountIds = requiresAccountSelection
         ? new Set<string>()
         : await loadAccountsOfDeletedWallets(
@@ -626,12 +626,6 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
           ? { institution_primary_color: institutionPrimaryColor }
           : {}),
       };
-      const linkedWallets = await loadLinkedWalletsForBankAccounts({
-        supabase,
-        userId: connection.user_id,
-        targetHouseholdId: connectionHouseholdId,
-        bankAccountIds: accountRecords.map((record) => record.id),
-      });
       const { data: completionResult, error: completionError } =
         await supabase.rpc("complete_plaid_update_mode_v2", {
           p_actor_user_id: authResult.userId,
@@ -652,6 +646,14 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
       if (completionResult !== true) {
         throw new Error("Plaid update-mode completion was not committed");
       }
+      const linkedWallets = await ensureBankWallets({
+        supabase,
+        userId: connection.user_id,
+        bankConnectionId: connection.id,
+        householdId: connectionHouseholdId,
+        bankAccountIds: accountRecords.map((record) => record.id),
+        functionName: "plaid-item-control",
+      });
 
       return new Response(
         JSON.stringify({

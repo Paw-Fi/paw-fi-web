@@ -9,6 +9,10 @@ const syncSourceUrl = new URL(
   "../plaid-sync-transactions/index.ts",
   import.meta.url,
 );
+const syncWriterUrl = new URL(
+  "../../migrations/20261229110200_bank_sync_keeps_every_payment.sql",
+  import.meta.url,
+);
 const bankSyncSourceUrl = new URL("../shared/bank-sync.ts", import.meta.url);
 const walletsOverviewSourceUrl = new URL(
   "../wallets-overview/index.ts",
@@ -35,11 +39,18 @@ Deno.test(
   "disabled Plaid accounts consume deltas without new inserts",
   async () => {
     const source = await Deno.readTextFile(syncSourceUrl);
+    const writer = await Deno.readTextFile(syncWriterUrl);
 
     assertStringIncludes(source, "refreshedAccounts.allRecords");
-    assertStringIncludes(source, "hideNewTransactions: isInactiveAccount");
-    assertStringIncludes(source, "inactiveTransactionsHidden");
-    assertStringIncludes(source, 'deleted_reason === "bank_account_inactive"');
+    assertStringIncludes(
+      writer,
+      "'is_shared', coalesce(account.status, 'active') = 'active'",
+    );
+    assertStringIncludes(writer, "case when not v_is_shared then now() end");
+    assertStringIncludes(
+      writer,
+      "case when not v_is_shared then 'bank_account_inactive' end",
+    );
   },
 );
 
@@ -70,7 +81,7 @@ Deno.test(
   async () => {
     const source = await Deno.readTextFile(bankSyncSourceUrl);
     const preparationStart = source.indexOf(
-      "export async function preparePlaidTransactionMutations",
+      "export async function preparePlaidPayments",
     );
     const preparationEnd = source.indexOf(
       "export async function persistPreparedPlaidRecurringTemplates",

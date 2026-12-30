@@ -171,11 +171,11 @@ test("only the server can apply a sync", async (t) => {
       has_function_privilege('anon', oid, 'execute') as anon,
       has_function_privilege('authenticated', oid, 'execute') as authenticated,
       prosecdef as definer, proconfig as settings
-    from pg_proc where oid = to_regproc('public.apply_plaid_sync_batch_v1')`);
+    from pg_proc where oid = to_regproc('public.apply_plaid_sync_batch_v2')`);
   assert.deepEqual(rights, {
     anon: false,
     authenticated: false,
     definer: true,
-    settings: ['search_path=""'],
+    settings: ['search_path=""', "statement_timeout=60s"],
   });
 });

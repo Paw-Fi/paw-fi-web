@@ -161,32 +161,16 @@ test("3. a bank-managed edit records evidence, writes overrides as before, and s
       stored[`${mode}Choices`] = (await choiceRows(pg)).map(summary);
       if (mode !== "on") continue;
 
-      // The next provider sync for the same transaction, which still says
-      // "shopping", is planned by the real projection from the stored row.
-      const projection = await loadModule("shared/bank-expense-projection.ts");
-      const plan = projection.exports.buildBankExpenseMutationPlan({
-        records: [
-          {
-            ...BANK_ROW.providerFields,
-            provider_transaction_id: BANK_ROW.providerTransactionId,
-            bank_account_id: BANK_ROW.bankAccountId,
-            user_id: ALICE,
-            contact_id: null,
-          },
-        ],
-        transactions: [],
-        existingRows: [row],
-        providerPendingTransactionIds: new Map(),
-        cursorGeneration: 2,
-      });
-      assert.equal(plan.inserts.length, 0);
-      assert.equal(plan.updates.length, 1);
-      assert.equal(plan.updates[0].id, id);
-      assert.equal(plan.updates[0].category, "groceries", "the sync keeps the user's category");
-      assert.equal(plan.updates[0].user_overrides.classification_source, "user_override");
-      // Apply the planned visible category; the evidence still stands and is
-      // still offered for this merchant.
-      await pg.query("update public.expenses set category = $1 where id = $2", [plan.updates[0].category, id]);
+      // What the next sync goes by (store_bank_payment_v1): the bank's word,
+      // and next to it only what the user has changed.
+      assert.equal(row.provider_transaction_id, BANK_ROW.providerTransactionId);
+      assert.equal(row.provider_fields.category, "shopping", "the bank's word stays");
+      assert.equal(row.provider_fields.merchant, BANK_ROW.merchant);
+      assert.equal(row.user_overrides.category, "groceries", "the sync keeps the user's category");
+      // A trigger that is not in this database takes the icon out again.
+      const { transaction_category_icon_key: _icon, ...changed } = row.user_overrides;
+      assert.deepEqual(changed, { category: "groceries" });
+      // The evidence is offered for this merchant.
       const matched = await runOnPostgres(pg, {
         kind: "rpc",
         name: "match_user_category_choices",
@@ -212,7 +196,7 @@ test("3. a bank-managed edit records evidence, writes overrides as before, and s
   // The existing override behaviour is the same with recording on and off.
   assert.deepEqual(stored.on, stored.off);
   assert.equal(stored.on.category, "groceries");
-  assert.equal(stored.on.classification_source, "user_override");
+  assert.equal(stored.on.classification_source, null, "what the payment is follows in the database");
   assert.equal(stored.on.user_overrides.category, "groceries");
 });
 
@@ -231,24 +215,9 @@ test("3b. editing one field of a bank transaction keeps its merchant through the
     assert.equal(row.amount_cents, 1600);
     assert.equal(row.merchant, BANK_ROW.merchant);
     assert.ok(!("merchant" in (row.user_overrides ?? {})), JSON.stringify(row.user_overrides));
-    const projection = await loadModule("shared/bank-expense-projection.ts");
-    const plan = projection.exports.buildBankExpenseMutationPlan({
-      records: [{
-        ...BANK_ROW.providerFields,
-        provider_transaction_id: BANK_ROW.providerTransactionId,
-        bank_account_id: BANK_ROW.bankAccountId,
-        user_id: ALICE,
-        contact_id: null,
-      }],
-      transactions: [],
-      existingRows: [row],
-      providerPendingTransactionIds: new Map(),
-      cursorGeneration: 2,
-    });
-    for (const update of plan.updates) {
-      assert.equal(update.merchant ?? BANK_ROW.merchant, BANK_ROW.merchant, "the sync keeps the merchant");
-      assert.equal(update.amount_cents ?? 1600, 1600, "the sync keeps the user's amount");
-    }
+    // What the next sync goes by (store_bank_payment_v1).
+    assert.equal(row.provider_fields.merchant, BANK_ROW.merchant, "the sync keeps the merchant");
+    assert.deepEqual(row.user_overrides, { amount_cents: 1600 }, "the sync keeps the user's amount");
   }));
 
 test("3c. an edit that resends the merchant unchanged keeps its resolved identity", () =>
@@ -421,8 +390,14 @@ for (const [name, batch] of Object.entries(BATCHES))
         const { f, result } = await runBatch(pg, batch, env);
         assert.equal(result.status, 200, `${mode}: ${JSON.stringify(result.body)}`);
         assert.equal(result.body.success, true, mode);
-        const saved = await rows(pg, "select user_id, household_id, category from public.expenses order by date, created_at");
+        const saved = await rows(pg, "select id, user_id, household_id, category from public.expenses order by date, created_at");
         assert.deepEqual(saved.map((row) => row.category), batch[mode], mode);
+        const [{ args }, ...more] = f.db.requests.filter(({ name }) => name === "match_saved_entries_v1");
+        assert.deepEqual(
+          [args.p_user_id, [...args.p_expense_ids].sort(), more],
+          [ALICE, saved.map(({ id }) => id).sort(), []],
+          `${mode}: the bank's payments are looked for once, and for exactly these`,
+        );
         assert.ok(saved.every((row) => row.user_id === ALICE && row.household_id === null), mode);
         assert.equal(f.model.calls.length, 0, `${mode}: a batch never calls the model`);
         assert.deepEqual(await learningTables(pg), { choices: 0, preferences: 0 }, mode);

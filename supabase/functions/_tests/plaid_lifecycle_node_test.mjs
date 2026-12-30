@@ -14,7 +14,7 @@ const user = "00000000-0000-4000-8000-000000000001";
 const connectionId = "00000000-0000-4000-8000-000000000002";
 const household = "00000000-0000-4000-8000-000000000003";
 
-async function handler(endpoint, client, overrides = {}) {
+async function handler(endpoint, client, overrides = {}, globals = {}) {
   let serve;
   const exportsByFile = {
     "automated-email-localization.ts": emailLocalization,
@@ -42,7 +42,7 @@ async function handler(endpoint, client, overrides = {}) {
     "plaid-update-mode.ts": updateMode,
     "bank-sync.ts": {
       sanitizeOptionalUuid: (value) => value || null,
-      loadLinkedWalletsForBankAccounts: async () => new Map(),
+      ensureBankWallets: async () => new Map(),
       upsertBankConnection: async () => { throw new Error("Unexpected connection write"); },
       upsertPlaidAccounts: async () => { throw new Error("Unexpected account write"); },
     },
@@ -68,7 +68,7 @@ async function handler(endpoint, client, overrides = {}) {
     ...overrides,
   };
   const context = createContext({
-    Request, Response, URL, console, crypto, Date,
+    Request, Response, URL, console, crypto, Date, ...globals,
     Deno: {
       serve: (value) => { serve = value; },
       env: { get: (name) => name === "PLAID_SUBSCRIPTION_GRACE_DAYS" ? "7" : "test" },
@@ -153,6 +153,52 @@ test("Plaid exchange rejects a nonce from another Space before consuming a publi
   assert.equal(exchanged, false);
 });
 
+test("Connecting a bank answers with its wallets and does not wait for the first sync", async () => {
+  const kicks = [];
+  const background = [];
+  const wallet = { id: "wallet-test", name: "Checking", currency: "CAD", linked_bank_account_id: "account-test" };
+  const invoke = await handler("plaid-exchange-public-token", {
+    from: (table) => {
+      const builder = query(null);
+      builder.upsert = () => builder;
+      builder.single = async () => ({
+        data: table === "plaid_link_update_sessions" ? { id: "session", target_household_id: null } : { id: connectionId, household_id: null },
+        error: null,
+      });
+      return builder;
+    },
+    rpc: async (name) => ({ data: name === "claim_plaid_link_completion_session" ? [{ id: "session" }] : true, error: null }),
+  }, {
+    "plaid-client.ts": {
+      PlaidError: class PlaidError extends Error {},
+      PLAID_PROVIDER: "plaid",
+      exchangePublicToken: async () => ({ access_token: "access-test", item_id: "item-test" }),
+      getPlaidAccountsWithItem: async () => ({ itemId: "item-test", institutionId: "ins", accounts: [{ account_id: "bank-test" }] }),
+      removePlaidItem: async () => ({}),
+    },
+    "bank-sync.ts": {
+      sanitizeOptionalUuid: (value) => value || null,
+      upsertBankConnection: async () => ({ connectionId, isNewConnection: true }),
+      upsertPlaidAccounts: async () => ({ records: [{ id: "account-test" }] }),
+      ensureBankWallets: async (params) => {
+        assert.deepEqual([params.bankConnectionId, params.bankAccountIds], [connectionId, ["account-test"]]);
+        return new Map([["account-test", wallet]]);
+      },
+    },
+  }, {
+    // The run that has begun never ends in this test.
+    fetch: (url) => { kicks.push(url); return new Promise(() => {}); },
+    EdgeRuntime: { waitUntil: (task) => { background.push(task); } },
+  });
+  const response = await invoke({ publicToken: "public-test", linkCompletionNonce: "nonce", selectedAccounts: [{ id: "bank-test" }] });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(response.body.accounts.map(({ id, linkedWallet }) => [id, linkedWallet?.id]), [["account-test", "wallet-test"]]);
+  assert.equal(response.body.initialSyncQueued, true);
+  assert.equal(kicks.length, 1);
+  assert.match(kicks[0], /bank-sync-processor$/);
+  assert.equal(background.length, 1);
+});
+
 test("Plaid removal warning preserves active webhook and reconnect state", async () => {
   const now = new Date();
   const active = {
@@ -211,7 +257,7 @@ test("Plaid idempotency recovery rejects an incomplete selected-account snapshot
     },
     "bank-sync.ts": {
       sanitizeOptionalUuid: (value) => value || null,
-      loadLinkedWalletsForBankAccounts: async () => new Map(), upsertBankConnection: async () => ({}),
+      ensureBankWallets: async () => new Map(), upsertBankConnection: async () => ({}),
       upsertPlaidAccounts: async () => { wroteAccounts = true; return { records: [] }; },
     },
   });

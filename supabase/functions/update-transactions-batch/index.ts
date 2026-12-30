@@ -7,6 +7,7 @@ import {
   WALLET_UNAVAILABLE_MESSAGE,
   WALLET_UNAVAILABLE_REASON,
 } from "../shared/accounts.ts";
+import { settleEditedPayments } from "../shared/bank-expense-projection.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import { sameStoredValue } from "../shared/transaction-edit-baseline.ts";
@@ -470,6 +471,17 @@ Deno.serve(
       return await walletRefusal(supabase, error, updates.account_id, auth.userId);
     }
     if (error) return batchRpcError(error, auth.userId);
+    if (
+      updates.category !== undefined &&
+      (data ?? []).some((row: { provider?: string | null }) => row.provider)
+    ) {
+      await settleEditedPayments({
+        supabase,
+        expenseIds: ids,
+        functionName: "update-transactions-batch",
+        userId: auth.userId,
+      });
+    }
     const conflictsById = baselines
       ? keptNewerValues(data, updates, baselines)
       : {};

@@ -230,10 +230,13 @@ export async function cleanupRemovedPlaidConnection(params: {
     }
   }
 
+  // Payments that could not be stored stay until the accounts are gone: their
+  // wallets remember from which day on some are missing.
   const { error: rawCleanupError } = await params.supabase
     .from("bank_transaction_raw")
     .delete()
-    .eq("bank_connection_id", params.connectionId);
+    .eq("bank_connection_id", params.connectionId)
+    .is("failed_at", null);
 
   if (rawCleanupError) {
     throw rawCleanupError;
@@ -255,6 +258,15 @@ export async function cleanupRemovedPlaidConnection(params: {
 
   if (bankAccountCleanupError) {
     throw bankAccountCleanupError;
+  }
+
+  const { error: waitingCleanupError } = await params.supabase
+    .from("bank_transaction_raw")
+    .delete()
+    .eq("bank_connection_id", params.connectionId);
+
+  if (waitingCleanupError) {
+    throw waitingCleanupError;
   }
 
   const { error: tokenDeleteError } = await params.supabase

@@ -112,6 +112,7 @@ const functions = {
   "plaid-sync-transactions": "user or internal",
   "plaid-webhook": "internal",
   // Already without the gateway check: the apps call it with a session.
+  "sort-bank-payments": "user",
   "update-transactions-batch": "user",
   "year-review": "user",
 };

@@ -197,6 +197,10 @@ test("the clean-up removes those banks at Plaid, and closes one itself after eig
   const db = await fullSchema(t, { until: MIGRATION });
   const [gone, refused] = [await removal(db), await removal(db)];
   await applyMigration(db, MIGRATION);
+  // The clean-up reads a column that comes with a later migration.
+  await db.exec(
+    "alter table public.bank_transaction_raw add column failed_at timestamptz",
+  );
 
   const asked = [];
   const reports = [];

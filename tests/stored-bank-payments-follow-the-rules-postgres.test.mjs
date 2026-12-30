@@ -1,0 +1,470 @@
+// Payments stored before the release are decided again (20261229110400): they end
+// up as a new sync would store them, nothing the user did is lost, no balance
+// kept by hand moves, and whoever cannot be repaired keeps what they had.
+// Everything is stored first as the sync did until then, then the release runs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { before, test } from "node:test";
+import { bankWorld, daysAgo, decision, payment, rows } from "./bank-world.mjs";
+import { applyMigration, createSpace, createUser, newId } from "./full-schema-postgres.mjs";
+
+const RELEASE = [
+  "20261229110000_bank_payments_sort_themselves.sql",
+  "20261229110100_one_payment_counts_once.sql",
+  "20261229110200_bank_sync_keeps_every_payment.sql",
+  "20261229110300_apps_read_bank_payment_questions.sql",
+];
+const REPAIR = "20261229110400_stored_bank_payments_follow_the_rules.sql";
+
+const M = ["merchant"];
+const F = ["financial_institution"];
+// [account, amount, what the bank says, what the sync before the release stored:
+//  type, category, class, source, and why it asked]
+const KINDS = [
+  ["checking", 10, { label: "FOOD_AND_DRINK_GROCERIES", sides: M }, ["expense", "groceries", "consumer_spend", "plaid_pfc_v2", null]],
+  ["checking", 11, { label: "FOOD_AND_DRINK_GROCERIES", confidence: "LOW", sides: M }, ["expense", "groceries", "consumer_spend", "plaid_pfc_v2", null]],
+  ["checking", 12, { label: "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", confidence: "VERY_LOW" }, ["expense", "shopping", "consumer_spend", "plaid_pfc_v2", null]],
+  ["checking", 13, { sides: M }, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
+  ["checking", 14, {}, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
+  ["checking", 15, { sides: F }, ["expense", null, "unknown", "plaid_structured_counterparty", "structured_financial_counterparty"]],
+  ["checking", 16, { label: "OTHER_OTHER", confidence: "LOW" }, ["expense", "other", "unknown", "plaid_low_confidence", "low_provider_confidence"]],
+  ["checking", 17, { code: "purchase" }, ["expense", null, "consumer_spend", "plaid_transaction_code", null]],
+  ["checking", 18, { code: "atm" }, ["expense", null, "cash_movement", "plaid_transaction_code", null]],
+  ["checking", 19, { code: "bill payment" }, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
+  ["checking", 20, { code: "direct debit", sides: F }, ["expense", null, "unknown", "plaid_structured_counterparty", "structured_financial_counterparty"]],
+  ["checking", 21, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER", code: "purchase", sides: M }, ["expense", "transfers", "unknown", "plaid_transaction_code", "structured_provider_signal_conflict"]],
+  ["checking", 22, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER", sides: M }, ["expense", "transfers", "transfer_out", "plaid_pfc_v2", null]],
+  ["checking", 23, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER", confidence: "LOW", sides: ["payment_app"] }, ["expense", "transfers", "transfer_out", "plaid_pfc_v2", null]],
+  // Money that left, stored as income.
+  ["checking", 24, { label: "INCOME_OTHER_INCOME", confidence: "LOW" }, ["income", "income", "unknown", "plaid_low_confidence", "low_provider_confidence"]],
+  ["checking", 25, { label: "INCOME_WAGES" }, ["income", "salary", "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
+  ["checking", -26, { label: "INCOME_WAGES" }, ["income", "salary", "income", "plaid_pfc_v2", null]],
+  ["checking", -27, { label: "INCOME_OTHER_INCOME", confidence: "LOW" }, ["income", "income", "unknown", "plaid_low_confidence", "low_provider_confidence"]],
+  ["checking", -28, {}, ["income", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
+  ["checking", -29, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" }, ["income", "transfers", "transfer_in", "plaid_pfc_v2", null]],
+  ["checking", 30, { label: "BANK_FEES_OVERDRAFT_FEES" }, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]],
+  ["checking", -31, { label: "BANK_FEES_OVERDRAFT_FEES" }, ["income", "fees & charges", "bank_fee", "plaid_pfc_v2", null]],
+  ["checking", 32, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }, ["expense", "mortgage", "debt_payment", "plaid_pfc_v2", null]],
+  ["checking", 33, { label: "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT" }, ["expense", "debt payments", "debt_payment", "plaid_pfc_v2", null]],
+  ["checking", 34, { label: "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT" }, ["expense", "debt payments", "debt_payment", "plaid_pfc_v2", null]],
+  ["checking", 35, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", sides: F }, ["expense", "debt payments", "unknown", "plaid_possible_transfer", "possible_transfer_match"]],
+  ["card", -35, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" }, ["income", "debt payments", "unknown", "plaid_possible_transfer", "possible_transfer_match"]],
+  ["card", -36, { label: "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES", sides: M }, ["income", "clothing & shoes", "refund_or_reversal", "plaid_pfc_v2", null]],
+  ["card", -37, {}, ["income", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
+  ["checking", 38, { label: "TRANSFER_OUT_WITHDRAWAL" }, ["expense", "transfers", "transfer_out", "plaid_pfc_v2", null]],
+  ["checking", -39, { label: "TRANSFER_IN_DEPOSIT" }, ["income", "transfers", "transfer_in", "plaid_pfc_v2", null]],
+  ["checking", 40, { label: "TRANSFER_OUT_SAVINGS" }, ["expense", "savings", "transfer_out", "plaid_pfc_v2", null]],
+  ["savings", -40, { label: "TRANSFER_IN_SAVINGS" }, ["income", "savings", "transfer_in", "plaid_pfc_v2", null]],
+  ["savings", -41, { label: "INCOME_INTEREST_EARNED" }, ["income", "investment income", "income", "plaid_pfc_v2", null]],
+  ["mortgage", -42, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }, ["income", "mortgage", "debt_payment", "plaid_pfc_v2", null]],
+  ["card", 43, { label: "BANK_FEES_CASH_ADVANCE" }, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]],
+  ["checking", 44, { label: "FOOD_AND_DRINK_COFFEE", pending: true }, ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]],
+];
+const UNEXPLAINED = [null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"];
+
+let world;
+const people = {};
+const said = [];
+let copy;
+
+/** Accounts, and their wallets as the app made them. */
+const open = async (bank) => {
+  for (const account of bank.item.accounts) {
+    const id = newId();
+    await world.db.query(
+      `insert into public.bank_accounts(id, user_id, bank_connection_id, provider, plaid_account_id, provider_account_id,
+         name, mask, currency, type, subtype, status) values ($1, $2, $3, 'plaid', $4, $4, $5, $6, $7, $8, $9, 'active')`,
+      [id, bank.user, bank.id, account.account_id, account.name, account.mask, bank.currency, account.type, account.subtype]);
+    await world.db.query(
+      `insert into public.accounts(user_id, household_id, name, icon, color, currency, linked_bank_account_id)
+       values ($1, $2, $3, 'bank', '#6B7280', $4, $5)`,
+      [bank.user, bank.household, account.name, bank.currency, id]);
+  }
+};
+/** Stores a payment as the sync before the release did. */
+const store = async (bank, item, [type, category, of, by, why], fields = {}) => {
+  const [account, wallet] = [await bank.account(item.account), await bank.wallet(item.account)];
+  const payload = {
+    transaction_id: item.transaction_id, account_id: account.provider_account_id, amount: item.amount, pending: item.pending,
+    pending_transaction_id: null, transaction_code: item.transaction_code, merchant_name: null, counterparties: item.counterparties,
+    counterparty_types: item.counterparties.map((side) => side.type), personal_finance_category: item.personal_finance_category,
+  };
+  const shown = {
+    amount_cents: Math.round(Math.abs(item.amount) * 100), currency: bank.currency, date: item.date, type, category,
+    raw_text: item.name, merchant: item.name, source: item.name, household_id: bank.household, account_id: wallet.id,
+    bank_account_id: account.id, is_recurring: false,
+  };
+  return world.record(bank.user, 1, {
+    ...shown, provider: "plaid", provider_transaction_id: item.transaction_id, raw_provider_payload: payload,
+    provider_fields: { ...shown, raw_provider_payload: payload },
+    analytics_class: of, classification_source: by,
+    classification_review_state: why ? "needs_review" : "not_required", classification_review_reason: why, ...fields,
+  });
+};
+const person = async (name, seed, connect = {}) => {
+  const bank = await world.connect(connect);
+  await open(bank);
+  people[name] = { bank, user: bank.user, ...(await seed(bank)) };
+};
+const run = async (file, changed = (sql) => sql) => {
+  const sql = await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
+  try {
+    await world.db.exec(changed(sql), { onNotice: ({ severity, message }) => said.push(`${severity}: ${message}`) });
+  } finally {
+    // Every run has a connection of its own.
+    await world.db.exec("rollback; discard temp; reset all; set search_path = public, extensions");
+  }
+};
+const all = async (user) =>
+  rows(world.db, "select * from public.expenses where user_id = $1 order by id", [user]);
+
+before(async () => {
+  world = await bankWorld(undefined, { until: RELEASE[0] });
+
+  await person("kinds", async (bank) => {
+    const items = KINDS.map(([account, amount, says], index) =>
+      payment(account, amount, { name: `Payee ${String.fromCharCode(65 + index % 26)}${"x".repeat(index % 5)}`, ...says }));
+    for (const [index, item] of items.entries()) await store(bank, item, KINDS[index][3]);
+    return { items };
+  }, { accounts: ["checking", "savings", "card", "mortgage"] });
+
+  await person("payees", async (bank) => {
+    const from = (name, amount, says) => payment("checking", amount, { name, ...says });
+    const items = {
+      named: from("LOBLAWS 1029", 21, { label: "FOOD_AND_DRINK_GROCERIES" }), silent: from("Loblaws 1029", 22),
+      other: from("LOBLAWS 1029", 23, { label: "OTHER_OTHER", confidence: "LOW" }), filed: from("LOBLAWS 1029", 24),
+      back: from("LOBLAWS 1029", -5),
+    };
+    await store(bank, items.named, ["expense", "groceries", "consumer_spend", "plaid_pfc_v2", null]);
+    await store(bank, items.silent, ["expense", ...UNEXPLAINED]);
+    await store(bank, items.other, ["expense", "other", "unknown", "plaid_low_confidence", "low_provider_confidence"]);
+    await store(bank, items.filed, ["expense", "gifts", "consumer_spend", "user_override", null],
+      { user_overrides: { category: "gifts", analytics_class: "consumer_spend" } });
+    await store(bank, items.back, ["income", ...UNEXPLAINED]);
+    return { items };
+  });
+
+  await person("answers", async (bank) => {
+    const items = {};
+    const put = async (name, amount, says, stored, fields) => {
+      items[name] = payment("checking", amount, { name: `Who ${name}`, ...says });
+      await store(bank, items[name], stored, fields);
+    };
+    const answer = (of) => ({
+      user_overrides: { analytics_class: of, classification_source: "user_override", classification_review_state: "user_override" },
+    });
+    await put("answered", 10, {}, ["expense", null, "debt_payment", "user_override", null], answer("debt_payment"));
+    // The shipped sync wrote its own class over an answer.
+    await put("written over", 11, { label: "FOOD_AND_DRINK_GROCERIES" },
+      ["expense", "groceries", "consumer_spend", "plaid_pfc_v2", null], answer("transfer_out"));
+    // The shipped picker offered every class for every payment. The last one of
+    // it said "Exclude from budget totals".
+    await put("other direction", -12, {}, ["income", null, "consumer_spend", "user_override", null], answer("consumer_spend"));
+    await put("left out", 13, {}, ["expense", null, "unknown", "user_override", null], answer("unknown"));
+    await put("filed", 14, { label: "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE" },
+      ["expense", "transfers", "consumer_spend", "plaid_pfc_v2", null], { user_overrides: { category: "transfers" } });
+    await put("sorted by hand", 15, {},
+      ["expense", "gifts", "unknown", "plaid_pfc_v2", "unknown_provider_intent"], { user_overrides: { category: "gifts", merchant: "Mia" }, merchant: "Mia" });
+    return { items };
+  });
+
+  await person("books", async (bank) => {
+    const book = await world.openWallet(bank.user, { name: "Book" });
+    const own = [];
+    const items = [];
+    for (const [index, name] of ["Loblaws", "Metro", "Shell", "Hydro", "Rogers", "Costco"].entries()) {
+      items.push(payment("checking", 20 + index, { label: "GENERAL_MERCHANDISE_SUPERSTORES", name: `${name} #12`, date: daysAgo(20 + index) }));
+      await store(bank, items.at(-1), ["expense", "shopping", "consumer_spend", "plaid_pfc_v2", null]);
+      own.push(await world.record(bank.user, 20 + index, { merchant: name, category: "own word", account_id: book, date: daysAgo(20 + index) }));
+    }
+    const cash = await world.record(bank.user, 7, { merchant: "Market", account_id: book });
+    const unassigned = await world.record(bank.user, 30, { merchant: "Ikea" });
+    items.push(payment("checking", 30, { name: "IKEA TORONTO" }));
+    await store(bank, items.at(-1), ["expense", ...UNEXPLAINED]);
+    // Paid from one wallet by hand, and the user has moved the bank's row to another.
+    const other = await world.openWallet(bank.user, { name: "Other" });
+    const moved = payment("checking", 40, { label: "FOOD_AND_DRINK_GROCERIES", name: "Sobeys" });
+    await store(bank, moved, ["expense", "groceries", "consumer_spend", "plaid_pfc_v2", null], {
+      account_id: other, user_overrides: { account_id: other },
+    });
+    const kept = await world.record(bank.user, 40, { merchant: "Sobeys", account_id: book });
+    return { book, other, own, items, cash, unassigned, moved, kept };
+  });
+
+  await person("bill", async (bank) => {
+    const item = payment("checking", 52, { label: "RENT_AND_UTILITIES_GAS_AND_ELECTRICITY", name: "OPG 77123" });
+    const series = await world.record(bank.user, 50, {
+      is_recurring: true, recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: item.date }, merchant: "Power",
+      provider_fields: { source: "plaid_recurring_template", bank_account_id: (await bank.account("checking")).id, transaction_ids: [item.transaction_id] },
+    });
+    // The old sync gave the bank's id to the bill the user had confirmed.
+    const hidden = await store(bank, item, ["expense", "utilities", "consumer_spend", "plaid_pfc_v2", null], {
+      provider_transaction_id: null, deleted_at: new Date(), deleted_reason: "recurring_reconciled",
+    });
+    const own = await store(bank, item, ["expense", "cabin", "consumer_spend", "plaid_pfc_v2", null], {
+      merchant: "Power", raw_text: "Electricity cabin", parent_recurring_id: series, scheduled_occurrence_date: item.date,
+      recurring_confirmed_at: new Date(), recurring_confirmation_source: "user",
+    });
+    await world.db.query(
+      `insert into public.recurring_occurrences(recurring_id, scheduled_occurrence_date, status, confirmation_source,
+         actual_transaction_id, paid_date, amount_cents, currency, confirmed_at)
+       values ($1, $2, 'confirmed', 'user', $3, $2, 5200, 'CAD', now())`, [series, item.date, own]);
+    return { item, own, hidden };
+  });
+
+  await person("gone", async (bank) => {
+    const items = {
+      fee: payment("checking", 4, { label: "BANK_FEES_ATM_FEES" }),
+      shop: payment("checking", 5, { label: "FOOD_AND_DRINK_COFFEE" }),
+      copy: payment("checking", 6),
+    };
+    await store(bank, items.fee, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
+    await store(bank, items.shop, ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
+    await store(bank, items.copy, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]);
+    // What disconnecting did before the release.
+    for (const sql of [
+      `update public.bank_connections set status = 'disabled', item_status = 'removed', removed_at = now(),
+         access_token_encrypted = null, plaid_access_token_encrypted = null where id = $1`,
+      `update public.expenses set bank_account_id = null, raw_provider_payload = null
+       where bank_account_id in (select id from public.bank_accounts where bank_connection_id = $1)`,
+      "delete from public.bank_accounts where bank_connection_id = $1",
+    ]) await world.db.query(sql, [bank.id]);
+    return { items };
+  });
+
+  await person("broken", async (bank) => {
+    const item = payment("checking", 9);
+    await store(bank, item, ["expense", ...UNEXPLAINED]);
+    const own = await world.record(bank.user, 9, { merchant: item.name });
+    // Something in the database that nobody has thought of.
+    await world.db.exec(`
+      create function public.odd() returns trigger language plpgsql as $$ begin new.date := new.date - 1; return new; end $$;
+      create trigger zz_odd before update on public.expenses for each row when (new.user_id = '${bank.user}') execute function public.odd();`);
+    return { item, own };
+  });
+
+  const owner = await createUser(world.db);
+  const friend = await createUser(world.db);
+  const space = await createSpace(world.db, owner, [friend]);
+  await person("shared", async (bank) => {
+    const item = payment("checking", 60, { label: "RENT_AND_UTILITIES_RENT", name: "Landlord" });
+    const id = await store(bank, item, ["expense", "rent", "consumer_spend", "plaid_pfc_v2", null]);
+    const group = await world.split(id, owner, space, [[owner, 3000], [friend, 3000]]);
+    return { item, group, friend };
+  }, { user: owner, household: space });
+
+  copy = new Map((await rows(world.db, "select * from public.expenses")).map((row) => [row.id, row]));
+  people.totals = Object.fromEntries(await Promise.all(
+    Object.entries(people).map(async ([name, { user }]) => [name, await world.totals(user)])));
+  for (const file of RELEASE) await applyMigration(world.db, file);
+  await run(REPAIR);
+});
+
+test("a stored payment ends up as the same payment does in a new sync", async () => {
+  const { items } = people.kinds;
+  const twin = await world.connect({ accounts: ["checking", "savings", "card", "mortgage"] });
+  const sent = items.map((item) => ({ ...item, transaction_id: `twin-${item.transaction_id}` }));
+  await twin.sync(sent);
+  const what = (row) => [row.type, row.category ?? "uncategorized", ...decision(row), row.analytics_is_final, row.classification_version];
+  for (const [index, item] of items.entries()) {
+    assert.deepEqual(what(await world.row(item)), what(await world.row(sent[index])), JSON.stringify(KINDS[index]));
+  }
+  assert.deepEqual(await world.totals(people.kinds.user), await world.totals(twin.user));
+  assert.deepEqual(people.totals.kinds, { spending: 14, income: 67 }, "before: 8 purchases less a refund, and three incomes");
+});
+
+test("payments without a word get the one of their payee's other payments", async () => {
+  const { user, items } = people.payees;
+  const state = {};
+  for (const [name, item] of Object.entries(items)) {
+    const row = await world.row(item);
+    state[name] = [row.category, ...decision(row)];
+  }
+  assert.deepEqual(state, {
+    named: ["groceries", "consumer_spend", "spending", "not_required"],
+    silent: ["groceries", "consumer_spend", "spending", "not_required"],
+    other: ["groceries", "consumer_spend", "spending", "not_required"],
+    filed: ["gifts", "consumer_spend", "spending", "user_override"],
+    back: ["groceries", "refund_or_reversal", "refund", "not_required"],
+  });
+  assert.deepEqual([people.totals.payees, await world.totals(user)], [{ spending: 45, income: 0 }, { spending: 85, income: 0 }]);
+});
+
+test("what the user answered or filed themselves counts, also where a sync had written over it", async () => {
+  const { items } = people.answers;
+  const result = {};
+  for (const [name, item] of Object.entries(items)) {
+    const row = await world.row(item);
+    result[name] = [...decision(row), row.category ?? "uncategorized"];
+  }
+  assert.deepEqual(result, {
+    answered: ["debt_payment", "nothing", "user_override", "uncategorized"],
+    "written over": ["transfer_out", "nothing", "user_override", "groceries"],
+    "other direction": ["refund_or_reversal", "refund", "user_override", "uncategorized"],
+    "left out": ["unknown", "nothing", "user_override", "uncategorized"],
+    filed: ["transfer_out", "nothing", "not_required", "transfers"],
+    "sorted by hand": ["consumer_spend", "spending", "not_required", "gifts"],
+  });
+  assert.equal((await world.row(items["sorted by hand"])).merchant, "Mia");
+});
+
+test("a history kept by hand and the bank's become one, and no balance kept by hand moves", async () => {
+  const { user, book, other, own, items, cash, unassigned, moved, kept } = people.books;
+  assert.deepEqual(people.totals.books, { spending: 2 * 135 + 7 + 30 + 80, income: 0 });
+  // The pair that would take money out of one of two wallets kept by hand stays.
+  assert.deepEqual(await world.totals(user), { spending: 135 + 7 + 30 + 80, income: 0 });
+  for (const [index, id] of own.entries()) {
+    const row = await world.byId(id);
+    assert.deepEqual([row.provider_transaction_id, row.account_id, row.category], [items[index].transaction_id, book, "own word"]);
+  }
+  assert.equal((await world.row(items.at(-1))).id, unassigned);
+  assert.equal((await world.byId(cash)).provider, null);
+  assert.equal((await world.byId(kept)).provider, null);
+  assert.equal((await world.row(moved)).account_id, other);
+  const balances = await rows(world.db,
+    `select account_id, sum(amount_cents)::integer as cents from public.expenses
+     where user_id = $1 and account_id in ($2, $3) and deleted_at is null group by account_id`, [user, book, other]);
+  assert.deepEqual(Object.fromEntries(balances.map((row) => [row.account_id, row.cents])), { [book]: 13500 + 700 + 4000, [other]: 4000 });
+});
+
+test("a bill confirmed by hand keeps the user's words from now on", async () => {
+  const { bank, item, own } = people.bill;
+  await bank.sync([], { modified: [{ ...item, name: "OPG 77123 ONTARIO", amount: 53 }] });
+  const row = await world.row(item);
+  assert.deepEqual([row.id, row.merchant, row.raw_text, row.category, row.amount_cents], [own, "Power", "Electricity cabin", "cabin", 5300]);
+  assert.deepEqual(await world.totals(people.bill.user), { spending: 53, income: 0 });
+});
+
+test("payments of a bank that is gone are decided where its words are left, a possible copy is not", async () => {
+  const { user, items } = people.gone;
+  assert.deepEqual(people.totals.gone, { spending: 5, income: 0 });
+  assert.deepEqual(await world.totals(user), { spending: 9, income: 0 });
+  assert.deepEqual(decision(await world.row(items.copy)), ["unknown", "nothing", "needs_review"]);
+});
+
+test("a shared payment keeps its split", async () => {
+  const { user, item, group, friend } = people.shared;
+  assert.equal((await world.row(item)).split_group_id, group);
+  assert.deepEqual(await world.shares(group), { [user]: 3000, [friend]: 3000 });
+});
+
+test("whoever cannot be repaired keeps what they had, and is named", async () => {
+  const { user, item, own } = people.broken;
+  assert.deepEqual(await all(user), [...copy.values()].filter((row) => row.user_id === user).sort((a, b) => (a.id < b.id ? -1 : 1)));
+  // PGlite reports every transaction it undoes with a warning of its own.
+  const warnings = said.filter((line) => line.startsWith("WARNING: Bank payments"));
+  assert.equal(warnings.length, 1, warnings.join("\n"));
+  assert.match(warnings[0], new RegExp(`of user ${user} stay as they were: payment (${(await world.row(item)).id}|${own}) `));
+  // Once the reason is gone, the same call repairs them too.
+  await world.db.exec("drop trigger zz_odd on public.expenses; drop function public.odd();");
+  const [{ report }] = await rows(world.db, "select public.repair_bank_payments_v1($1) as report", [user]);
+  assert.equal(report.matched, 1);
+  assert.deepEqual(await world.totals(user), { spending: 9, income: 0 });
+});
+
+test("no other field of any row changed", async () => {
+  // Marks of the decision, and what an entry takes over with a bank payment.
+  const decided = new Set([
+    "analytics_class", "analytics_direction", "analytics_spending_multiplier", "analytics_counts_toward_income", "analytics_is_final",
+    "classification_source", "classification_version", "classification_review_state", "classification_review_reason",
+    "classification_reviewed_at", "classification_reviewed_by", "updated_at", "sync_revision", "import_semantic_key",
+  ]);
+  // The tests above changed some of them, and the entries of "books" took payments in.
+  const others = new Set([people.bill, people.broken, people.books, people.payees].map(({ user }) => user));
+  // What the user answered is checked above.
+  const shown = ({ user_overrides: { analytics_class, classification_source, classification_review_state, ...changes }, ...row }) =>
+    ({ ...row, user_overrides: changes });
+  let compared = 0;
+  for (const old of [...copy.values()].filter((row) => !others.has(row.user_id)).map(shown)) {
+    const row = shown(await world.byId(old.id));
+    const changed = Object.keys(old).filter((key) => !decided.has(key) && JSON.stringify(row[key]) !== JSON.stringify(old[key]));
+    // Two went the other way than the bank's category said, and lose that.
+    assert.deepEqual(changed.sort(), row.type === old.type ? [] : ["category", "provider_fields", "type"], old.raw_text);
+    compared += 1;
+  }
+  assert.ok(compared > 45);
+});
+
+test("the totals before and after are printed", async () => {
+  const lines = said.filter((line) => line.startsWith("NOTICE"));
+  const users = Object.keys(people).filter((name) => !["totals", "broken"].includes(name)).map((name) => people[name].user);
+  assert.ok(lines.includes("NOTICE: Users: 7 done, 1 left as they were"), lines.join("\n"));
+  const before = { spending: 0, income: 0, payments: 0 };
+  for (const row of copy.values()) {
+    if (!users.includes(row.user_id) || row.deleted_at || row.is_recurring) continue;
+    if (row.provider) before.payments += 1;
+    before.spending += Number(row.amount_cents) * row.analytics_spending_multiplier;
+    if (row.analytics_counts_toward_income) before.income += Number(row.amount_cents);
+  }
+  const line = lines.find((text) => text.startsWith("NOTICE: CAD"));
+  assert.ok(line.startsWith(`NOTICE: CAD in hundredths: spending ${before.spending} before, `), line);
+  assert.ok(line.includes(`; income ${before.income} before, `), line);
+  assert.ok(lines.includes(
+    `NOTICE: Bank payments: ${before.payments} before, ${before.payments} after; 7 one with an entry of the user, 2 with another direction`,
+  ), lines.join("\n"));
+});
+
+test("a second run and the next sync change nothing", async () => {
+  const users = [people.kinds, people.payees, people.answers, people.books, people.gone].map((one) => one.user);
+  const before = await Promise.all(users.map(all));
+  for (const user of users) await world.db.query("select public.repair_bank_payments_v1($1)", [user]);
+  assert.deepEqual(await Promise.all(users.map(all)), before);
+  for (const { bank } of [people.kinds, people.payees, people.answers]) {
+    const reply = await bank.sync();
+    assert.equal(reply.status, "succeeded");
+  }
+  assert.deepEqual(await Promise.all(users.map(all)), before);
+  // The same payments again, for example after a new sign-in with the bank.
+  const totals = await world.totals(people.kinds.user);
+  await people.kinds.bank.sync(people.kinds.items);
+  assert.deepEqual(await world.totals(people.kinds.user), totals);
+  assert.equal((await all(people.kinds.user)).length, KINDS.length);
+});
+
+test("what the repair left apart is asked about, and a sync settles the last days by the wallet the user chose", async () => {
+  const { bank, user, moved, kept, other } = people.books;
+  const { pairs } = await world.ask(user, "get_bank_payment_questions_v1");
+  assert.deepEqual(pairs.map((pair) => [pair.entry.expense_id, pair.payment.expense_id]), [[kept, (await world.row(moved)).id]]);
+  await bank.sync();
+  const row = await world.row(moved);
+  assert.deepEqual([row.id, row.account_id], [kept, other]);
+  assert.deepEqual(await world.totals(user), { spending: 135 + 7 + 30 + 40, income: 0 });
+});
+
+test("a repair that is stopped keeps what is done, and one that takes too long says who is left", async () => {
+  const usersWith = async (what) =>
+    (await rows(world.db, `select distinct user_id from public.expenses where ${what} order by user_id`)).map((row) => row.user_id);
+  const decided = "bank_account_id is not null and deleted_at is null and classification_version = 3";
+  const users = await usersWith(decided);
+  const slow = users[Math.floor(users.length / 2)];
+  await world.db.exec(`
+    create table public.waiting as select id from public.expenses where ${decided};
+    alter table public.expenses disable trigger user;
+    update public.expenses set classification_version = 2 where id in (select id from public.waiting);
+    alter table public.expenses enable trigger user;
+    create function public.stop() returns trigger language plpgsql as $$
+      begin raise exception 'canceling statement' using errcode = 'query_canceled'; end $$;
+    create trigger zz_stop before update on public.expenses for each row when (new.user_id = '${slow}') execute function public.stop();`);
+  const undone = () => usersWith("id in (select id from public.waiting) and classification_version = 2");
+  assert.deepEqual(await undone(), users);
+
+  await assert.rejects(run(REPAIR), /canceling statement/);
+  assert.deepEqual(await undone(), users.filter((user) => user[0] >= slow[0]), "the operator stopped it");
+
+  said.length = 0;
+  await run(REPAIR, (sql) => sql.replaceAll("'10min'", "'1ms'"));
+  // The limit does not hold twice in one statement, so the rest of that part
+  // waits too. The next part has a limit of its own.
+  const everybody = await usersWith("provider is not null");
+  const left = everybody.filter((user) => user[0] === slow[0] && user >= slow);
+  assert.deepEqual(await undone(), users.filter((user) => left.includes(user)));
+  assert.ok(said.includes(`WARNING: Time ran out at the bank payments of user ${slow}`), said.join("\n"));
+  assert.ok(said.includes(`NOTICE: Users: ${everybody.length - left.length} done, ${left.length} left as they were`), said.join("\n"));
+  const calls = left.map((user) => `select public.repair_bank_payments_v1('${user}');`);
+  assert.ok(said.includes(["WARNING: For the others run:", ...calls].join("\n")), said.join("\n"));
+
+  await world.db.exec("drop trigger zz_stop on public.expenses; drop function public.stop();");
+  for (const call of calls) await world.db.exec(call);
+  assert.deepEqual(await undone(), []);
+  await world.db.exec("drop table public.waiting");
+});

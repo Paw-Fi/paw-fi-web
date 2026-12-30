@@ -147,6 +147,8 @@ export type NormalizedExpense = {
   category?: string | null;
   description?: string | null;
   amountMajor: number;
+  /** 1 for spending, -1 for a refund, 0 for what does not count. */
+  spendingMultiplier: number;
   currency: string;
   currency_symbol: string;
   formatted_amount: string;
@@ -171,6 +173,7 @@ export function normalizeExpensesForTool(
       category: e.category,
       description: e.description ?? e.raw_text ?? null,
       amountMajor,
+      spendingMultiplier: Number(e.spending_multiplier) || 0,
       currency,
       currency_symbol: currencySymbol,
       formatted_amount: formatAmount(amountMajor, currency),
@@ -178,16 +181,22 @@ export function normalizeExpensesForTool(
   });
 }
 
+/** The spending in a list, when it is all in one currency. */
 export function buildCategoryChart(expenses: NormalizedExpense[]) {
-  if (!expenses.length) return undefined;
+  const spending = expenses.filter((e) => e.spendingMultiplier !== 0);
+  if (new Set(spending.map((e) => e.currency)).size !== 1) return undefined;
   const totals = new Map<string, number>();
-  expenses.forEach((e) => {
+  spending.forEach((e) => {
     const cat = (e.category || "uncategorized").toString().toLowerCase();
-    totals.set(cat, (totals.get(cat) || 0) + (e.amountMajor || 0));
+    totals.set(
+      cat,
+      (totals.get(cat) || 0) + e.amountMajor * e.spendingMultiplier,
+    );
   });
-  const labels = Array.from(totals.keys());
-  const data = Array.from(totals.values());
-  if (!data.some((v) => v > 0)) return undefined;
+  const slices = Array.from(totals).filter(([, total]) => total > 0);
+  if (!slices.length) return undefined;
+  const labels = slices.map(([category]) => category);
+  const data = slices.map(([, total]) => total);
   const chartConfig = {
     type: "doughnut",
     data: {

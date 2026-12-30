@@ -27,20 +27,21 @@ Deno.test(
 );
 
 Deno.test("unknown Plaid intent requires explicit review", () => {
-  const classification = classifyPlaidTransaction({
+  const input = {
     amount: 25,
     pending: false,
     pfcPrimary: null,
     transactionCode: null,
     accountType: "depository",
-  });
-  assertEquals(derivePlaidClassificationReview({}, classification), {
+  };
+  const classification = classifyPlaidTransaction(input);
+  assertEquals(derivePlaidClassificationReview(input, classification), {
     state: "needs_review",
     reason: "unknown_provider_intent",
   });
 });
 
-Deno.test("low-confidence Plaid categories require explicit review", () => {
+Deno.test("a category Plaid is unsure of is used, not asked about", () => {
   const input = {
     amount: 25,
     pending: false,
@@ -50,9 +51,10 @@ Deno.test("low-confidence Plaid categories require explicit review", () => {
     pfcConfidence: "LOW",
   };
   const classification = classifyPlaidTransaction(input);
+  assertEquals(classification.analyticsClass, "consumer_spend");
   assertEquals(derivePlaidClassificationReview(input, classification), {
-    state: "needs_review",
-    reason: "low_provider_confidence",
+    state: "not_required",
+    reason: null,
   });
 });
 
@@ -136,7 +138,7 @@ Deno.test(
       transactionCode: null,
       accountType: "depository",
       pfcConfidence: "VERY_HIGH",
-      hasFinancialCounterparty: true,
+      hasBankCounterparty: true,
     };
     const classification = classifyPlaidTransaction(input);
 
@@ -144,7 +146,7 @@ Deno.test(
     assertEquals(classification.spendingMultiplier, 0);
     assertEquals(derivePlaidClassificationReview(input, classification), {
       state: "needs_review",
-      reason: "structured_financial_counterparty",
+      reason: "unknown_provider_intent",
     });
   },
 );
@@ -432,17 +434,18 @@ Deno.test(
 Deno.test(
   "REGULAR SAVINGS text cannot turn ambiguous movement into spending",
   () => {
-    const result = classifyPlaidTransaction({
+    const input = {
       amount: 3000,
       pending: false,
       pfcPrimary: null,
       transactionCode: null,
       accountType: "depository",
-    });
+    };
+    const result = classifyPlaidTransaction(input);
 
     assertEquals(result.analyticsClass, "unknown");
     assertEquals(result.spendingMultiplier, 0);
-    assertEquals(derivePlaidClassificationReview({}, result), {
+    assertEquals(derivePlaidClassificationReview(input, result), {
       state: "needs_review",
       reason: "unknown_provider_intent",
     });

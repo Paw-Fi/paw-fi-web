@@ -154,6 +154,7 @@ export const OLDER_EXPENSE_ROW = {
   category: "groceries",
   raw_text: "Baluard",
   amount_cents: 145,
+  spending_multiplier: 1,
   currency: "EUR",
   household_id: null,
 };

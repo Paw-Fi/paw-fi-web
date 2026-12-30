@@ -505,6 +505,16 @@ const PLAID_CATEGORY_PROJECTION: Record<string, string> = {
   electricity: "utilities",
 };
 
+// Codes that only the second version of Plaid's categories has. They are not in
+// the table above, because that one names the recurring series already stored.
+const PLAID_V2_CATEGORIES: Record<string, string> = {
+  income_salary: "salary",
+  income_contractor: "freelance income",
+  income_gig_economy: "freelance income",
+  income_rental: "rental income",
+  transfer_out_crypto: "investments",
+};
+
 export function mapPlaidPersonalFinanceCategory(
   category:
     | { detailed?: string | null; primary?: string | null }
@@ -516,7 +526,16 @@ export function mapPlaidPersonalFinanceCategory(
   const detailed = category?.detailed?.trim().toLowerCase();
   const primary = category?.primary?.trim().toLowerCase();
   if (detailed === "income_dividends") return "investment income";
-  if (detailed === "transfer_in_cash_advances_and_loans") return "transfers";
+  // Borrowed money that is paid out: the first version of the codes had it here.
+  if (
+    primary === "loan_disbursements" ||
+    detailed === "transfer_in_cash_advances_and_loans"
+  ) {
+    return "transfers";
+  }
+  if (detailed && Object.hasOwn(PLAID_V2_CATEGORIES, detailed)) {
+    return PLAID_V2_CATEGORIES[detailed];
+  }
   if (
     detailed === "transportation_other_transportation" ||
     (primary === "transportation" &&

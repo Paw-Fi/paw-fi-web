@@ -64,7 +64,7 @@ declare
   v_counts jsonb;
   v_expense_key text := new.id::text;
 begin
-  if new.classification_source = 'plaid_possible_transfer' then
+  if new.classification_source = 'matched_transfer' then
     v_counts := coalesce(
       nullif(current_setting('moneko.plaid_transfer_update_counts', true), ''),
       '{}'
@@ -286,6 +286,11 @@ begin
       '{}'::jsonb, now(), now()
     );
 
+  -- A second bank connection needs Plus.
+  insert into public.subscriptions (
+    user_id, plan, status, current_period_end, billing_interval, payment_interval
+  ) values (v_user, 'plus', 'active', now() + interval '30 days', 'monthly', 'monthly');
+
   insert into public.households (id, name, owner_id, currency, created_at)
   values
     (v_household, 'Plaid transfer test household', v_user, 'USD', now()),
@@ -386,7 +391,7 @@ begin
     ('60000000-0000-0000-0000-000000000023', v_user, v_household_account_a, 'plaid', 'outside-a', 11100, 'USD', date '2026-07-01', 'expense', v_household, 'consumer_spend', 'out', true, 1, false, 'plaid_pfc_v2', 'not_required'),
     ('60000000-0000-0000-0000-000000000024', v_user, v_household_account_outside, 'plaid', 'outside-b', -11100, 'USD', date '2026-07-01', 'income', v_household, 'income', 'in', true, 0, true, 'plaid_pfc_v2', 'not_required'),
     -- Override behavior.
-    ('60000000-0000-0000-0000-000000000025', v_user, v_household_account_a, 'plaid', 'override-one-a', 11200, 'USD', date '2026-07-01', 'expense', v_household, 'consumer_spend', 'out', true, 1, false, 'user_override', 'user_override'),
+    ('60000000-0000-0000-0000-000000000025', v_user, v_household_account_a, 'plaid', 'override-one-a', 11200, 'USD', date '2026-07-01', 'expense', v_household, 'transfer_out', 'out', true, 0, false, 'user_override', 'user_override'),
     ('60000000-0000-0000-0000-000000000026', v_user, v_household_account_b, 'plaid', 'override-one-b', -11200, 'USD', date '2026-07-01', 'income', v_household, 'income', 'in', true, 0, true, 'plaid_pfc_v2', 'not_required'),
     ('60000000-0000-0000-0000-000000000027', v_user, v_household_account_a, 'plaid', 'override-both-a', 11300, 'USD', date '2026-07-01', 'expense', v_household, 'consumer_spend', 'out', true, 1, false, 'user_override', 'user_override'),
     ('60000000-0000-0000-0000-000000000028', v_user, v_household_account_b, 'plaid', 'override-both-b', -11300, 'USD', date '2026-07-01', 'income', v_household, 'income', 'in', true, 0, true, 'user_override', 'user_override'),
@@ -408,8 +413,8 @@ begin
     ('60000000-0000-0000-0000-000000000040', v_user, v_household_account_b, 'plaid', 'same-type-b', -11800, 'USD', date '2026-07-01', 'expense', v_household, 'consumer_spend', 'out', true, 1, false, 'plaid_pfc_v2', 'not_required');
 
   -- Production-shaped amplification fixture: 20 rows on each account share one
-  -- normalized currency/amount bucket, producing 400 possible pairs but only
-  -- 40 final target IDs.
+  -- normalized currency/amount bucket, producing many possible pairs but only
+  -- 40 payments to settle.
   insert into public.expenses (
     id, user_id, bank_account_id, provider, provider_transaction_id,
     amount_cents, currency, date, type, household_id, analytics_class,
@@ -446,6 +451,17 @@ begin
     '60000000-0000-0000-0000-000000000021',
     '60000000-0000-0000-0000-000000000022'
   );
+
+  -- Every other payment is posted. The bank calls the money that arrives a
+  -- transfer, except where the user has named the other side, and does not say
+  -- what the money that leaves is.
+  update public.expenses
+  set raw_provider_payload = case
+    when type = 'income' and id <> '60000000-0000-0000-0000-000000000026' then
+      '{"pending": false, "personal_finance_category": {"primary": "TRANSFER_IN", "detailed": "TRANSFER_IN_ACCOUNT_TRANSFER", "confidence_level": "HIGH"}}'::jsonb
+    else '{"pending": false}'::jsonb
+  end
+  where user_id in (v_user, v_other_user) and raw_provider_payload is null;
 
   update public.expenses
   set deleted_at = now(), deleted_reason = 'provider_removed'
@@ -557,9 +573,9 @@ begin
   );
   v_scope_outcomes := v_scope_outcomes || jsonb_build_object(
     'empty', v_result || jsonb_build_object(
-      'possible_count', (select count(*) from public.expenses
+      'matched_count', (select count(*) from public.expenses
         where user_id = v_user
-          and classification_source = 'plaid_possible_transfer')
+          and classification_source = 'matched_transfer')
     )
   );
 
@@ -571,9 +587,9 @@ begin
   );
   v_scope_outcomes := v_scope_outcomes || jsonb_build_object(
     'one_account', v_result || jsonb_build_object(
-      'possible_count', (select count(*) from public.expenses
+      'matched_count', (select count(*) from public.expenses
         where user_id = v_user
-          and classification_source = 'plaid_possible_transfer')
+          and classification_source = 'matched_transfer')
     )
   );
 
@@ -615,15 +631,15 @@ select pg_temp.capture_plaid_transfer_tap(is(
 
 select pg_temp.capture_plaid_transfer_tap(is(
   (current_setting('moneko.plaid_transfer_scope_outcomes')::jsonb
-    -> 'empty' ->> 'possible_count')::bigint,
-  0::bigint,
-  'empty processed account IDs produce no transfer candidates'
+    -> 'empty' ->> 'matched_count')::bigint,
+  63::bigint,
+  'a sync without news settles the transfers that wait, in every link and Space of the user'
 ));
 select pg_temp.capture_plaid_transfer_tap(is(
   (current_setting('moneko.plaid_transfer_scope_outcomes')::jsonb
-    -> 'one_account' ->> 'possible_count')::bigint,
-  0::bigint,
-  'a processed scope containing only one account cannot reconcile a transfer'
+    -> 'one_account' ->> 'matched_count')::bigint,
+  63::bigint,
+  'a sync of one account changes nothing that is settled'
 ));
 select pg_temp.capture_plaid_transfer_tap(is(
   (current_setting('moneko.plaid_transfer_scope_outcomes')::jsonb
@@ -644,18 +660,18 @@ select pg_temp.capture_plaid_transfer_tap(ok(
 select pg_temp.capture_plaid_transfer_tap(is(
   (select array_agg(id order by id) from public.expenses
    where id between '60000000-0000-0000-0000-000000000001' and '60000000-0000-0000-0000-000000000002'
-     and classification_source = 'plaid_possible_transfer'),
+     and classification_source = 'matched_transfer'),
   array['60000000-0000-0000-0000-000000000001'::uuid, '60000000-0000-0000-0000-000000000002'::uuid],
   'same amount/currency, opposing type, different accounts, and same date match'
 ));
 
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000003', '60000000-0000-0000-0000-000000000004') and classification_source = 'plaid_possible_transfer'), 2::bigint, 'one-day offset matches'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000005', '60000000-0000-0000-0000-000000000006') and classification_source = 'plaid_possible_transfer'), 2::bigint, 'two-day offset matches'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000007', '60000000-0000-0000-0000-000000000008') and classification_source = 'plaid_possible_transfer'), 2::bigint, 'three-day offset matches'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000009', '60000000-0000-0000-0000-000000000010') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'four-day offset does not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000011', '60000000-0000-0000-0000-000000000012') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'different currencies do not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000013', '60000000-0000-0000-0000-000000000014') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'same bank account does not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000039', '60000000-0000-0000-0000-000000000040') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'different accounts with the same transaction type do not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000003', '60000000-0000-0000-0000-000000000004') and classification_source = 'matched_transfer'), 2::bigint, 'one-day offset matches'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000005', '60000000-0000-0000-0000-000000000006') and classification_source = 'matched_transfer'), 2::bigint, 'two-day offset matches'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000007', '60000000-0000-0000-0000-000000000008') and classification_source = 'matched_transfer'), 2::bigint, 'three-day offset matches'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000009', '60000000-0000-0000-0000-000000000010') and classification_source = 'matched_transfer'), 0::bigint, 'four-day offset does not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000011', '60000000-0000-0000-0000-000000000012') and classification_source = 'matched_transfer'), 0::bigint, 'different currencies do not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000013', '60000000-0000-0000-0000-000000000014') and classification_source = 'matched_transfer'), 0::bigint, 'same bank account does not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000039', '60000000-0000-0000-0000-000000000040') and classification_source = 'matched_transfer'), 0::bigint, 'different accounts with the same transaction type do not match'));
 select pg_temp.capture_plaid_transfer_tap(ok(
   null::public.transaction_type is distinct from 'expense'::public.transaction_type,
   'NULL type versus non-NULL type preserves legacy IS DISTINCT FROM matching'
@@ -664,26 +680,26 @@ select pg_temp.capture_plaid_transfer_tap(ok(
   not (null::public.transaction_type is distinct from null::public.transaction_type),
   'two NULL transaction types preserve legacy non-matching behavior'
 ));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000015', '60000000-0000-0000-0000-000000000016') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'different users do not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000017', '60000000-0000-0000-0000-000000000018') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'different households do not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000035', '60000000-0000-0000-0000-000000000036') and classification_source = 'plaid_possible_transfer'), 2::bigint, 'two NULL household IDs preserve matching behavior'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000037', '60000000-0000-0000-0000-000000000038') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'one NULL and one non-NULL household do not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000019', '60000000-0000-0000-0000-000000000020') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'deleted transactions do not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000021', '60000000-0000-0000-0000-000000000022') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'non-final analytics rows do not match'));
-select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000023', '60000000-0000-0000-0000-000000000024') and classification_source = 'plaid_possible_transfer'), 0::bigint, 'accounts outside processed account IDs do not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000015', '60000000-0000-0000-0000-000000000016') and classification_source = 'matched_transfer'), 0::bigint, 'different users do not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000017', '60000000-0000-0000-0000-000000000018') and classification_source = 'matched_transfer'), 2::bigint, 'two Spaces of the same user match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000035', '60000000-0000-0000-0000-000000000036') and classification_source = 'matched_transfer'), 2::bigint, 'two payments outside of any Space match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000037', '60000000-0000-0000-0000-000000000038') and classification_source = 'matched_transfer'), 2::bigint, 'a payment in a Space matches one outside of it'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000019', '60000000-0000-0000-0000-000000000020') and classification_source = 'matched_transfer'), 0::bigint, 'deleted transactions do not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000021', '60000000-0000-0000-0000-000000000022') and classification_source = 'matched_transfer'), 0::bigint, 'non-final analytics rows do not match'));
+select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000023', '60000000-0000-0000-0000-000000000024') and classification_source = 'matched_transfer'), 2::bigint, 'a payment in an account that is left out still is the other side'));
 select pg_temp.capture_plaid_transfer_tap(is((select classification_source from public.expenses where id = '60000000-0000-0000-0000-000000000025'), 'user_override', 'the overridden side remains unchanged'));
-select pg_temp.capture_plaid_transfer_tap(is((select classification_source from public.expenses where id = '60000000-0000-0000-0000-000000000026'), 'plaid_possible_transfer', 'the non-overridden side of a pair changes'));
+select pg_temp.capture_plaid_transfer_tap(is((select classification_source from public.expenses where id = '60000000-0000-0000-0000-000000000026'), 'matched_transfer', 'the non-overridden side of a pair changes'));
 select pg_temp.capture_plaid_transfer_tap(is((select count(*) from public.expenses where id in ('60000000-0000-0000-0000-000000000027', '60000000-0000-0000-0000-000000000028') and classification_source = 'user_override'), 2::bigint, 'both overridden sides remain unchanged'));
 select pg_temp.capture_plaid_transfer_tap(is(
   (select array_agg(id order by id) from public.expenses where id in (
     '60000000-0000-0000-0000-000000000029', '60000000-0000-0000-0000-000000000030',
     '60000000-0000-0000-0000-000000000031', '60000000-0000-0000-0000-000000000032'
-  ) and classification_source = 'plaid_possible_transfer'),
+  ) and classification_source = 'matched_transfer'),
   array[
     '60000000-0000-0000-0000-000000000029'::uuid, '60000000-0000-0000-0000-000000000030'::uuid,
     '60000000-0000-0000-0000-000000000031'::uuid, '60000000-0000-0000-0000-000000000032'::uuid
   ],
-  'multiple possible matches preserve the current final updated ID set'
+  'multiple possible matches settle as pairs'
 ));
 select pg_temp.capture_plaid_transfer_tap(is(
   (select max(value::integer)
@@ -702,7 +718,7 @@ select pg_temp.capture_plaid_transfer_tap(is(
 select pg_temp.capture_plaid_transfer_tap(is(
   (select count(*) from public.expenses
    where id::text like '70000000-0000-0000-0000-%'
-     and classification_source = 'plaid_possible_transfer'),
+     and classification_source = 'matched_transfer'),
   40::bigint,
   'high-amplification amount/currency bucket produces the exact final target set'
 ));
@@ -777,8 +793,8 @@ select pg_temp.capture_plaid_transfer_tap(is(
 ));
 select pg_temp.capture_plaid_transfer_tap(is(
   (select jsonb_build_array(analytics_class, analytics_direction, analytics_spending_multiplier, analytics_counts_toward_income, classification_source, classification_review_state, classification_review_reason) from public.expenses where id = '60000000-0000-0000-0000-000000000001'),
-  '["unknown", "none", 0, false, "plaid_possible_transfer", "needs_review", "possible_transfer_match"]'::jsonb,
-  'all transfer classification values remain unchanged'
+  '["transfer_out", "out", 0, false, "matched_transfer", "not_required", null]'::jsonb,
+  'a settled transfer counts for nothing and asks nothing'
 ));
 
 update public.expenses
@@ -799,8 +815,8 @@ select pg_temp.capture_plaid_transfer_tap(lives_ok(
 ));
 select pg_temp.capture_plaid_transfer_tap(is(
   (select jsonb_build_array(analytics_class, analytics_direction, analytics_spending_multiplier, analytics_counts_toward_income, classification_source, classification_review_state, classification_review_reason) from public.expenses where id = '60000000-0000-0000-0000-000000000033'),
-  '["unknown", "out", 0, false, "plaid_pfc_v2", "needs_review", "unknown_provider_intent"]'::jsonb,
-  'existing possible-transfer rows are reset and reclassified identically on a later sync'
+  '["unknown", "out", 1, false, "plaid_pfc_v2", "needs_review", "unknown_provider_intent"]'::jsonb,
+  'a transfer that loses its other side goes back to the word of the bank, and counts until it is explained'
 ));
 
 select pg_temp.capture_plaid_transfer_tap(ok(
@@ -812,26 +828,13 @@ select pg_temp.capture_plaid_transfer_tap(ok(
       acldefault('f', function_row.proowner)
     )) privilege
     where function_row.oid =
-      'public.apply_plaid_sync_batch_v1(uuid,uuid,integer,text,jsonb,jsonb,text[],uuid[],uuid[],uuid,uuid)'::regprocedure
+      'public.apply_plaid_sync_batch_v2(uuid,uuid,integer,text,jsonb,jsonb,text[],uuid[],uuid[],jsonb,uuid[],jsonb,jsonb,boolean,boolean,uuid,uuid)'::regprocedure
       and privilege.grantee = 0
       and privilege.privilege_type = 'EXECUTE'
   )
-  and not has_function_privilege(
-    'anon',
-    'public.apply_plaid_sync_batch_v1(uuid,uuid,integer,text,jsonb,jsonb,text[],uuid[],uuid[],uuid,uuid)',
-    'EXECUTE'
-  )
-  and not has_function_privilege(
-    'authenticated',
-    'public.apply_plaid_sync_batch_v1(uuid,uuid,integer,text,jsonb,jsonb,text[],uuid[],uuid[],uuid,uuid)',
-    'EXECUTE'
-  )
-  and not has_function_privilege(
-    'service_role',
-    'public.apply_plaid_sync_batch_v1(uuid,uuid,integer,text,jsonb,jsonb,text[],uuid[],uuid[],uuid,uuid)',
-    'EXECUTE'
-  ),
-  'v1 execution remains revoked from all direct caller roles'
+  and to_regproc('public.apply_plaid_sync_batch_v1') is null
+  and to_regproc('public.apply_plaid_sync_batch_v2_legacy') is null,
+  'v2 is not granted to everyone, and nothing older is left beside it'
 ));
 select pg_temp.capture_plaid_transfer_tap(ok(
   has_function_privilege(

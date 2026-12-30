@@ -151,6 +151,7 @@ deploy_function "plaid-item-control"
 # These use X-Moneko-Internal-Key header for internal calls
 # and can also accept user JWT for direct user-initiated syncs
 deploy_internal_function "plaid-sync-transactions"
+deploy_internal_function "sort-bank-payments"
 deploy_internal_function "plaid-maintenance"
 deploy_internal_function "bank-sync-processor"
 
@@ -168,6 +169,7 @@ echo "       - plaid-item-control"
 echo ""
 echo "     Internal (--no-verify-jwt, uses internal secret):"
 echo "       - plaid-sync-transactions"
+echo "       - sort-bank-payments (checks the user's session itself)"
 echo "       - plaid-maintenance"
 echo "       - bank-sync-processor"
 echo "       - plaid-webhook"

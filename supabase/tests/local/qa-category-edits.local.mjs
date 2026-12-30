@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { actor, call, grantPlus, literal, ok, sqlJson, unwrap } from "./edge-http.mjs";
 import { account, startPlaidStub, txn } from "./plaid-stub.mjs";
 
@@ -172,12 +173,13 @@ test("regression: a replayed \"save-recurring-occurrence-override\" keeps a cate
 // --- Bank rows -------------------------------------------------------------
 
 async function drainJobs(connectionId) {
-  for (let round = 0; round < 8; round += 1) {
+  for (let round = 0; round < 60; round += 1) {
     const [{ queued }] = await sqlJson(`select count(*)::int as queued from public.bank_sync_jobs
       where bank_connection_id = ${literal(connectionId)}
         and (status = 'processing' or (status = 'pending' and (next_attempt_at is null or next_attempt_at <= now())))`);
     if (queued === 0) return;
     await ok(null, "bank-sync-processor", {}, internal());
+    await delay(200); // The first import can still be running since the exchange has started it.
   }
   assert.fail(`sync jobs for ${connectionId} did not drain`);
 }

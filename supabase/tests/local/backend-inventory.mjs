@@ -98,9 +98,9 @@ export const liveSuites = {
   ],
   "bank-sync-journeys.local.mjs": [
     "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
-    "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
+    "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "update-wallet", "list-wallets",
     "update-expense", "update-transactions-batch", "archive-wallet", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
-    "delete-expense",
+    "delete-expense", "save-transactions-batch",
   ],
   "category-catalog-compat.local.mjs": [
     "save-expense", "save-income", "save-transactions-batch", "update-expense", "update-transactions-batch",
@@ -177,7 +177,7 @@ export const liveSuites = {
   ],
   "bank-review-reads.local.mjs": [
     "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
-    "plaid-webhook", "plaid-item-control",
+    "plaid-webhook", "plaid-item-control", "sort-bank-payments", "save-expense", "update-expense",
   ],
   "public-table-access.local.mjs": ["households-create-invite", "households-accept-invite", "save-expense"],
   "ai-logging.local.mjs": ["analyze-expense", "save-transactions-batch", "save-wallet"],
@@ -241,6 +241,7 @@ export const isolatedSuites = {
   ],
   "tests/subscription-founder-followup.test.mjs": ["subscription-founder-followup"],
   "tests/year-in-review-postgres.test.mjs": ["year-review", "year-review-unsubscribe", "year-review-worker"],
+  "tests/bank-payment-questions-postgres.test.mjs": ["sort-bank-payments"],
   "tests/ticket-closed-email.test.mjs": ["send-email-raw"],
   "supabase/functions/_tests/analyze_expense_interactive_handler_node_test.mjs": ["analyze-expense"],
   "supabase/functions/_tests/associate_recurring_series_node_test.mjs": ["associate-recurring-series"],

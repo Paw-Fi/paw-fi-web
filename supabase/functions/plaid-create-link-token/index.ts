@@ -217,6 +217,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-create-link-token", asyn
           JSON.stringify({
             error:
               "Trial and free users can only keep one active bank connection. Reconnect the existing bank instead.",
+            errorCode: "plaid_connection_limit_reached",
           }),
           {
             status: 403,

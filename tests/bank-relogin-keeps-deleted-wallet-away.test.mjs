@@ -25,6 +25,7 @@ async function signInAgain({ relinkState = "required", selected = [] } = {}) {
     if (request.kind === "rpc" && request.name === "claim_plaid_link_completion_session")
       return { data: [{ id: "session" }], error: null };
     if (request.kind === "rpc" && request.name === "complete_plaid_update_mode_v2") return { data: true, error: null };
+    if (request.kind === "rpc" && request.name === "create_bank_wallets_v1") return { data: 0, error: null };
     if (request.name === "bank_connections")
       return {
         data: {

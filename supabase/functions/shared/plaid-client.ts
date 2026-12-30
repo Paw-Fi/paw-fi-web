@@ -1,8 +1,4 @@
 import { mapPlaidPersonalFinanceCategory } from "./category-colors.ts";
-import {
-  classifyPlaidTransaction,
-  derivePlaidClassificationReview,
-} from "./plaid-transaction-classification.ts";
 import { fetchWithRetry } from "./bank-retry.ts";
 
 export const PLAID_PROVIDER = "plaid";
@@ -494,53 +490,41 @@ export async function removePlaidItem(
   });
 }
 
-export interface ExpenseUpsertInput {
-  user_id: string;
-  bank_account_id: string;
-  provider: string;
+/**
+ * One payment as its bank tells it. What it is, how it counts and which stored
+ * row it belongs to is decided in the database, for every bank the same way
+ * (apply_plaid_sync_batch_v2).
+ */
+export interface BankPayment {
   provider_transaction_id: string;
+  provider_pending_transaction_id: string | null;
+  bank_account_id: string;
   amount_cents: number;
-  currency: string;
+  /** Null when neither the payment nor its account names one. */
+  currency: string | null;
+  /** False for crypto coins and the like, whatever their code looks like. */
+  has_official_currency: boolean;
+  /** The day of the purchase, where the bank knows it. */
   date: string;
+  /** The day the bank booked it. */
+  posted_date: string;
   type: "expense" | "income";
   category: string | null;
+  /** "memory": the user had chosen this category for the payee. */
+  category_source: "memory" | null;
   raw_text: string | null;
   merchant: string | null;
   // Only Plaid's explicit merchant_name is structured merchant evidence.
   // `merchant` may fall back to a payment payee or statement name for display.
-  merchant_structured_name?: string | null;
+  merchant_structured_name: string | null;
   source: string | null;
-  raw_provider_payload: unknown;
-  is_recurring: boolean;
-  recurrence_rule: Record<string, unknown> | null;
-  household_id: string | null;
-  account_id?: string | null;
-  contact_id: string | null;
-  normalized_amount_cents: number;
-  base_currency: string | null;
-  fx_rate: number | null;
-  provider_pfc_primary: string | null;
-  provider_pfc_detailed: string | null;
-  provider_pfc_confidence: string | null;
-  provider_pfc_version: string | null;
-  provider_transaction_code: string | null;
-  provider_pending: boolean;
-  analytics_class: string;
-  analytics_direction: string;
-  analytics_is_final: boolean;
-  analytics_spending_multiplier: number;
-  analytics_counts_toward_income: boolean;
-  classification_source: string;
-  classification_version: number;
-  classification_review_state?: string;
-  classification_review_reason?: string | null;
+  raw_provider_payload: Record<string, unknown>;
 }
 
 export interface MapPlaidTransactionInput {
-  userId: string;
   bankAccountId: string;
-  defaultCurrency?: string | null;
-  accountType?: string | null;
+  /** The currency of the account, for a payment that names none. */
+  accountCurrency?: string | null;
   transaction: PlaidTransaction;
 }
 
@@ -617,128 +601,52 @@ function buildPlaidMerchantEnrichment(
 
 export function mapPlaidTransactionToExpense(
   params: MapPlaidTransactionInput,
-): ExpenseUpsertInput {
+): BankPayment {
   const txn = params.transaction;
-  const normalizedCategory = mapPlaidPersonalFinanceCategory(
-    txn.personal_finance_category,
-  );
-  const currency = txn.iso_currency_code ||
-    txn.unofficial_currency_code ||
-    params.defaultCurrency ||
-    "USD";
-  const amount = Number(txn.amount || 0);
-  const absAmount = Math.abs(amount);
-  const amountCents = Math.round(absAmount * 100);
-  const personalPrimary = txn.personal_finance_category?.primary || "";
-  const isIncome = amount < 0 || personalPrimary.toUpperCase() === "INCOME";
-  const transactionType = isIncome ? "income" : "expense";
-  const merchantLabel = txn.merchant_name ||
-    txn.payment_meta?.payee ||
-    txn.payment_meta?.payer ||
+  const amount = Number(txn.amount);
+  // Plaid counts money that leaves the account as positive.
+  const isIncome = amount < 0;
+  const merchant = txn.merchant_name ||
+    (isIncome ? txn.payment_meta?.payer : txn.payment_meta?.payee) ||
+    txn.name ||
     null;
-  const description = txn.name || txn.merchant_name || null;
-  const merchantEnrichment = buildPlaidMerchantEnrichment(txn);
-  const counterpartyTypes = (txn.counterparties || [])
-    .map((counterparty) => counterparty.type?.trim().toLowerCase())
-    .filter((type): type is string => Boolean(type));
-  const hasFinancialCounterparty = counterpartyTypes.some(
-    (type) => type === "financial_institution" || type === "payment_app",
-  );
-  const hasMerchantCounterparty = counterpartyTypes.some(
-    (type) =>
-      type === "merchant" ||
-      type === "marketplace" ||
-      type === "payment_terminal",
-  );
-  const classification = classifyPlaidTransaction({
-    amount,
-    pending: txn.pending ?? false,
-    pfcPrimary: txn.personal_finance_category?.primary,
-    transactionCode: txn.transaction_code,
-    accountType: params.accountType,
-    hasFinancialCounterparty,
-    hasMerchantCounterparty,
-  });
-  const classificationReview = derivePlaidClassificationReview(
-    {
-      pfcConfidence: txn.personal_finance_category?.confidence_level,
-      pfcPrimary: txn.personal_finance_category?.primary,
-      pfcDetailed: txn.personal_finance_category?.detailed,
-      transactionCode: txn.transaction_code,
-      hasFinancialCounterparty,
-      hasMerchantCounterparty,
-    },
-    classification,
-  );
-  const effectiveClassification =
-    classificationReview.reason === "low_provider_confidence"
-      ? classifyPlaidTransaction({
-        amount,
-        pending: txn.pending ?? false,
-        pfcPrimary: null,
-        transactionCode: txn.transaction_code,
-        accountType: params.accountType,
-      })
-      : classification;
 
   return {
-    user_id: params.userId,
-    bank_account_id: params.bankAccountId,
-    provider: PLAID_PROVIDER,
     provider_transaction_id: txn.transaction_id,
-    amount_cents: amountCents,
-    currency,
-    date: txn.date || txn.authorized_date ||
-      new Date().toISOString().slice(0, 10),
-    type: transactionType,
-    category: normalizedCategory,
-    raw_text: description,
-    merchant: merchantLabel || txn.name || null,
+    provider_pending_transaction_id: txn.pending_transaction_id || null,
+    bank_account_id: params.bankAccountId,
+    amount_cents: Math.round(Math.abs(amount) * 100),
+    currency: txn.iso_currency_code || txn.unofficial_currency_code ||
+      params.accountCurrency || null,
+    has_official_currency: Boolean(txn.iso_currency_code) ||
+      !txn.unofficial_currency_code,
+    date: txn.authorized_date || txn.date,
+    posted_date: txn.date,
+    type: isIncome ? "income" : "expense",
+    // A kind of income is no category for money that left.
+    category: !isIncome && txn.personal_finance_category?.primary === "INCOME"
+      ? null
+      : mapPlaidPersonalFinanceCategory(txn.personal_finance_category),
+    category_source: null,
+    raw_text: txn.name || txn.merchant_name || null,
+    merchant,
     merchant_structured_name: txn.merchant_name?.trim() || null,
-    source: merchantLabel || txn.name || null,
+    source: merchant,
     raw_provider_payload: {
       transaction_id: txn.transaction_id,
       account_id: txn.account_id,
       amount: txn.amount,
+      authorized_date: txn.authorized_date ?? null,
       pending: txn.pending ?? false,
       pending_transaction_id: txn.pending_transaction_id ?? null,
       transaction_code: txn.transaction_code ?? null,
       personal_finance_category: txn.personal_finance_category ?? null,
-      counterparty_types: counterpartyTypes,
       merchant_name: txn.merchant_name ?? null,
       merchant_entity_id: txn.merchant_entity_id ?? null,
       logo_url: txn.logo_url ?? null,
       website: txn.website ?? null,
       counterparties: txn.counterparties ?? [],
-      merchant_enrichment: merchantEnrichment,
+      merchant_enrichment: buildPlaidMerchantEnrichment(txn),
     },
-    is_recurring: false,
-    recurrence_rule: null,
-    household_id: null,
-    contact_id: null,
-    normalized_amount_cents: amountCents,
-    base_currency: currency,
-    fx_rate: 1,
-    provider_pfc_primary:
-      txn.personal_finance_category?.primary?.trim().toUpperCase() || null,
-    provider_pfc_detailed:
-      txn.personal_finance_category?.detailed?.trim().toUpperCase() || null,
-    provider_pfc_confidence:
-      txn.personal_finance_category?.confidence_level?.trim().toUpperCase() ||
-      null,
-    provider_pfc_version:
-      txn.personal_finance_category?.version?.trim().toLowerCase() || "v2",
-    provider_transaction_code: txn.transaction_code?.trim().toLowerCase() ||
-      null,
-    provider_pending: txn.pending ?? false,
-    analytics_class: effectiveClassification.analyticsClass,
-    analytics_direction: effectiveClassification.direction,
-    analytics_is_final: effectiveClassification.isFinal,
-    analytics_spending_multiplier: effectiveClassification.spendingMultiplier,
-    analytics_counts_toward_income: effectiveClassification.countsTowardIncome,
-    classification_source: effectiveClassification.classificationSource,
-    classification_version: 2,
-    classification_review_state: classificationReview.state,
-    classification_review_reason: classificationReview.reason,
   };
 }

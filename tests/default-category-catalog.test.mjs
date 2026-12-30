@@ -16,7 +16,7 @@ import {
 } from "../supabase/functions/shared/category-colors.ts";
 import { resolveCategory } from "../supabase/functions/shared/category-resolution.ts";
 import { mergeAllowedCategories } from "../supabase/functions/shared/user-categories.ts";
-import { buildBankExpenseMutationPlan } from "../supabase/functions/shared/bank-expense-projection.ts";
+import { bankWorld, payment } from "./bank-world.mjs";
 import {
   resolveBatchCategoryForStorage,
   resolveBatchCategoryWithResolver,
@@ -101,28 +101,20 @@ test("a user's custom category is selectable even if its key matches a retired b
   assert.equal(hidden.automaticExpenseSet.has("restaurants"), false);
 });
 
-test("the same Plaid code yields the new category only for a newly imported row", () => {
-  const prior = {
-    id: "stored",
-    provider_transaction_id: "posted",
-    category: "coffee & tea",
-  };
-  const transactions = [{
-    transaction_id: "posted",
-    personal_finance_category: { detailed: "FOOD_AND_DRINK_COFFEE" },
-  }];
-  const results = buildBankExpenseMutationPlan({
-    records: [
-      { provider_transaction_id: "posted", category: "coffee & snacks" },
-      { provider_transaction_id: "new", category: "coffee & snacks" },
-    ],
-    transactions,
-    existingRows: [prior],
-    providerPendingTransactionIds: new Map(),
-    cursorGeneration: 1,
-  });
-  assert.equal(results.updates[0].category, "coffee & tea");
-  assert.equal(results.inserts[0].category, "coffee & snacks");
+test("the same Plaid code yields the new category only for a newly imported row", async (t) => {
+  const world = await bankWorld(t);
+  const bank = await world.connect();
+  const [posted, later] = [4, 5].map((amount) => payment("checking", amount, { label: "FOOD_AND_DRINK_COFFEE" }));
+  await bank.sync([posted]);
+  // As the catalog before this one had stored it.
+  await world.db.query(
+    `update public.expenses set category = 'coffee & tea',
+       provider_fields = provider_fields || '{"category": "coffee & tea"}' where provider_transaction_id = $1`,
+    [posted.transaction_id],
+  );
+  await bank.sync([later], { modified: [{ ...posted, amount: 6 }] });
+  assert.equal((await world.row(posted)).category, "coffee & tea");
+  assert.equal((await world.row(later)).category, "coffee & snacks");
 });
 
 test("batch save keeps previous-catalog keys from every caller and refuses only invented model labels", async () => {

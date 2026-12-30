@@ -291,6 +291,9 @@ verify_jwt = false
 verify_jwt = false
 
 # Called by the apps with a user's session only.
+[functions.sort-bank-payments]
+verify_jwt = false
+
 [functions.year-review]
 verify_jwt = false
 

@@ -76,7 +76,8 @@ const assertNothingNew = (db) => {
 const plaidTransaction = (category) => ({
   transaction_id: "t",
   account_id: "a",
-  amount: 5,
+  // Money that comes in is negative, and only that is a kind of income.
+  amount: category?.primary === "INCOME" ? -5 : 5,
   date: "2026-11-01",
   name: "x",
   personal_finance_category: category,
@@ -928,6 +929,8 @@ test("(g) batch save reads exactly what production reads", async () => {
     "rpc resolve_default_account",
     "insert expenses",
     "insert expenses",
+    // Has the bank already sent these payments? Not a part of the resolver.
+    "rpc match_saved_entries_v1",
   ]);
   assertNothingNew(db);
   assert.ok(!f.logText().includes("category resolver"));

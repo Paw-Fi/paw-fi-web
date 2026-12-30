@@ -14,10 +14,13 @@ export interface PlaidTransactionClassificationInput {
   amount: number;
   pending: boolean;
   pfcPrimary?: string | null;
+  pfcDetailed?: string | null;
   transactionCode?: string | null;
   accountType?: string | null;
-  hasFinancialCounterparty?: boolean;
+  /** The bank names a shop, marketplace or payment terminal as the other side. */
   hasMerchantCounterparty?: boolean;
+  /** The bank names a financial institution as the other side. */
+  hasBankCounterparty?: boolean;
 }
 
 export interface PlaidClassificationReview {
@@ -32,6 +35,8 @@ export interface PlaidTransactionClassification {
   spendingMultiplier: -1 | 0 | 1;
   countsTowardIncome: boolean;
   classificationSource: "plaid_pfc_v2" | "plaid_transaction_code";
+  /** The evidence: the bank's code or category, or only the kind of account. */
+  decidedBy: "transaction_code" | "category" | "account";
 }
 
 const CASH_TRANSACTION_CODES = new Set([
@@ -58,23 +63,8 @@ const TRUSTED_TRANSACTION_CODES = new Set([
 
 const CONSUMER_SPEND_ACCOUNT_TYPES = new Set(["credit", "depository"]);
 const TRANSFER_PFC_PRIMARY = new Set(["TRANSFER_IN", "TRANSFER_OUT"]);
-const PURCHASE_CONFLICT_PFC_PRIMARY = new Set([
-  "INCOME",
-  "TRANSFER_IN",
-  "TRANSFER_OUT",
-  "LOAN_PAYMENTS",
-  "LOAN_DISBURSEMENTS",
-  "BANK_FEES",
-]);
-const FINANCIAL_COUNTERPARTY_SAFE_CLASSES = new Set<PlaidAnalyticsClass>([
-  "income",
-  "transfer_in",
-  "transfer_out",
-  "debt_payment",
-  "loan_disbursement",
-  "bank_fee",
-]);
-const FINANCIAL_COUNTERPARTY_SAFE_PFC_PRIMARY = new Set([
+/** Categories that say a payment is no purchase. */
+const MONEY_MOVEMENT_PFC_PRIMARY = new Set([
   "INCOME",
   "TRANSFER_IN",
   "TRANSFER_OUT",
@@ -94,104 +84,101 @@ function hasStructuredProviderSignalConflict(input: {
     return !TRANSFER_PFC_PRIMARY.has(primary);
   }
   return (
-    transactionCode === "purchase" && PURCHASE_CONFLICT_PFC_PRIMARY.has(primary)
+    transactionCode === "purchase" && MONEY_MOVEMENT_PFC_PRIMARY.has(primary)
   );
 }
 
+/**
+ * What the bank says about one payment. The database decides it again with the
+ * same rules (classify_plaid_transaction_v2) and has the last word;
+ * tests/bank-transactions-sort-themselves-postgres.test.mjs compares both.
+ */
 export function classifyPlaidTransaction(
   input: PlaidTransactionClassificationInput,
 ): PlaidTransactionClassification {
   const primary = input.pfcPrimary?.trim().toUpperCase() ?? "";
+  const detailed = input.pfcDetailed?.trim().toUpperCase() ?? "";
   const transactionCode = input.transactionCode?.trim().toLowerCase() ?? "";
   const accountType = input.accountType?.trim().toLowerCase() ?? "";
-  const direction = input.amount > 0 ? "out" : input.amount < 0 ? "in" : "none";
+  const hasMerchant = input.hasMerchantCounterparty === true;
+  const isOut = input.amount > 0;
   const isFinal = !input.pending;
 
-  const result = (
-    analyticsClass: PlaidAnalyticsClass,
-    spendingMultiplier: -1 | 0 | 1 = 0,
-    countsTowardIncome = false,
-    classificationSource: PlaidTransactionClassification["classificationSource"] = "plaid_pfc_v2",
-  ): PlaidTransactionClassification => ({
-    analyticsClass,
-    direction,
-    isFinal,
-    spendingMultiplier: isFinal ? spendingMultiplier : 0,
-    countsTowardIncome: isFinal && countsTowardIncome,
-    classificationSource,
-  });
-  const codeResult = (
-    analyticsClass: PlaidAnalyticsClass,
-    spendingMultiplier: -1 | 0 | 1 = 0,
-    countsTowardIncome = false,
-  ) =>
-    result(
-      analyticsClass,
-      spendingMultiplier,
-      countsTowardIncome,
-      "plaid_transaction_code",
-    );
-
-  if (input.amount === 0) return result("unknown");
-  if (CASH_TRANSACTION_CODES.has(transactionCode)) {
-    return codeResult("cash_movement");
-  }
-  if (transactionCode === "transfer") {
-    return codeResult(input.amount < 0 ? "transfer_in" : "transfer_out");
-  }
-  if (transactionCode === "refund") {
-    return input.amount < 0
-      ? codeResult("refund_or_reversal", -1)
-      : codeResult("unknown");
-  }
-  if (BANK_FEE_TRANSACTION_CODES.has(transactionCode)) {
-    return codeResult("bank_fee");
-  }
-  if (transactionCode === "adjustment") {
-    return input.amount < 0
-      ? codeResult("refund_or_reversal", -1)
-      : codeResult("unknown");
-  }
-  if (transactionCode === "purchase") {
-    if (PURCHASE_CONFLICT_PFC_PRIMARY.has(primary)) {
-      return codeResult("unknown");
-    }
-    if (input.amount < 0) return codeResult("refund_or_reversal", -1);
-    return CONSUMER_SPEND_ACCOUNT_TYPES.has(accountType)
-      ? codeResult("consumer_spend", 1)
-      : codeResult("unknown");
-  }
-  if (
-    input.hasFinancialCounterparty &&
-    !FINANCIAL_COUNTERPARTY_SAFE_PFC_PRIMARY.has(primary)
+  let decidedBy: PlaidTransactionClassification["decidedBy"] = "category";
+  if (TRUSTED_TRANSACTION_CODES.has(transactionCode)) {
+    decidedBy = "transaction_code";
+  } else if (
+    !MONEY_MOVEMENT_PFC_PRIMARY.has(primary) &&
+    (!primary ||
+      primary === "OTHER" ||
+      // A purchase from a bank and no shop: money put aside looks like this.
+      (input.hasBankCounterparty === true && !hasMerchant))
   ) {
-    return result("unknown");
-  }
-  if (!primary) return result("unknown");
-
-  if (primary === "INCOME") {
-    return input.amount < 0 ? result("income", 0, true) : result("unknown");
-  }
-  if (primary === "TRANSFER_IN") {
-    return input.amount < 0 ? result("transfer_in") : result("unknown");
-  }
-  if (primary === "TRANSFER_OUT") {
-    return input.amount > 0 ? result("transfer_out") : result("unknown");
-  }
-  if (primary === "LOAN_PAYMENTS") return result("debt_payment");
-  if (primary === "LOAN_DISBURSEMENTS") {
-    return input.amount < 0 ? result("loan_disbursement") : result("unknown");
-  }
-  if (primary === "BANK_FEES") {
-    return result("bank_fee");
-  }
-  if (primary === "OTHER") return result("unknown");
-  if (input.amount < 0) return result("refund_or_reversal", -1);
-  if (!CONSUMER_SPEND_ACCOUNT_TYPES.has(accountType)) {
-    return result("unknown");
+    decidedBy = "account";
   }
 
-  return result("consumer_spend", 1);
+  const decide = (): PlaidAnalyticsClass => {
+    if (input.amount === 0) return "unknown";
+
+    if (CASH_TRANSACTION_CODES.has(transactionCode)) return "cash_movement";
+    if (transactionCode === "transfer") {
+      return isOut ? "transfer_out" : "transfer_in";
+    }
+    if (transactionCode === "refund" || transactionCode === "adjustment") {
+      return isOut ? "unknown" : "refund_or_reversal";
+    }
+    if (BANK_FEE_TRANSACTION_CODES.has(transactionCode)) return "bank_fee";
+    if (transactionCode === "purchase") {
+      if (MONEY_MOVEMENT_PFC_PRIMARY.has(primary)) return "unknown";
+      if (!isOut) return "refund_or_reversal";
+      return CONSUMER_SPEND_ACCOUNT_TYPES.has(accountType)
+        ? "consumer_spend"
+        : "unknown";
+    }
+
+    if (primary === "INCOME") return isOut ? "unknown" : "income";
+    if (TRANSFER_PFC_PRIMARY.has(primary)) {
+      return isOut ? "transfer_out" : "transfer_in";
+    }
+    if (primary === "LOAN_PAYMENTS" && detailed !== "LOAN_PAYMENTS_BNPL") {
+      return "debt_payment";
+    }
+    if (primary === "LOAN_DISBURSEMENTS") return "loan_disbursement";
+    if (primary === "BANK_FEES") return "bank_fee";
+
+    if (accountType === "loan") return "debt_payment";
+    if (decidedBy === "account") {
+      // Money into a card is its payment, unless it comes from a shop.
+      if (accountType === "credit" && !isOut && !hasMerchant) {
+        return "debt_payment";
+      }
+      // In a deposit account only money that went to a shop is clear.
+      if (accountType !== "credit" && !(isOut && hasMerchant)) return "unknown";
+    }
+    if (!isOut) return "refund_or_reversal";
+    return CONSUMER_SPEND_ACCOUNT_TYPES.has(accountType)
+      ? "consumer_spend"
+      : "unknown";
+  };
+
+  const analyticsClass = decide();
+  return {
+    analyticsClass,
+    direction: input.amount === 0 ? "none" : isOut ? "out" : "in",
+    isFinal,
+    spendingMultiplier: !isFinal
+      ? 0
+      : analyticsClass === "consumer_spend"
+      ? 1
+      : analyticsClass === "refund_or_reversal"
+      ? -1
+      : 0,
+    countsTowardIncome: isFinal && analyticsClass === "income",
+    classificationSource: decidedBy === "transaction_code"
+      ? "plaid_transaction_code"
+      : "plaid_pfc_v2",
+    decidedBy,
+  };
 }
 
 export function classifyUserCategoryOverride(
@@ -219,59 +206,24 @@ export function classifyUserCategoryOverride(
   return normalizedType === "income" ? "income" : "consumer_spend";
 }
 
+/** Asks only about a posted payment the bank says nothing usable about. */
 export function derivePlaidClassificationReview(
   input: {
-    pfcConfidence?: string | null;
+    amount: number;
+    pending: boolean;
     pfcPrimary?: string | null;
-    pfcDetailed?: string | null;
     transactionCode?: string | null;
-    hasFinancialCounterparty?: boolean;
-    hasMerchantCounterparty?: boolean;
   },
   classification: PlaidTransactionClassification,
 ): PlaidClassificationReview {
-  const transactionCode = input.transactionCode?.trim().toLowerCase() ?? "";
-  if (
-    input.hasFinancialCounterparty &&
-    !TRUSTED_TRANSACTION_CODES.has(transactionCode) &&
-    !FINANCIAL_COUNTERPARTY_SAFE_CLASSES.has(classification.analyticsClass)
-  ) {
-    return {
-      state: "needs_review",
-      reason: "structured_financial_counterparty",
-    };
+  if (input.pending || input.amount === 0) {
+    return { state: "not_required", reason: null };
   }
   if (hasStructuredProviderSignalConflict(input)) {
     return {
       state: "needs_review",
       reason: "structured_provider_signal_conflict",
     };
-  }
-  if (classification.classificationSource === "plaid_transaction_code") {
-    if (classification.analyticsClass === "unknown") {
-      return { state: "needs_review", reason: "unknown_provider_intent" };
-    }
-    return { state: "not_required", reason: null };
-  }
-  const confidence = input.pfcConfidence?.trim().toUpperCase();
-  if (confidence === "LOW" || confidence === "UNKNOWN") {
-    const primary = input.pfcPrimary?.trim().toUpperCase() ?? "";
-    const detailed = input.pfcDetailed?.trim().toUpperCase() ?? "";
-    const hasCorroboratedTransfer =
-      (classification.analyticsClass === "transfer_in" &&
-        primary === "TRANSFER_IN" &&
-        detailed.startsWith("TRANSFER_IN_")) ||
-      (classification.analyticsClass === "transfer_out" &&
-        primary === "TRANSFER_OUT" &&
-        detailed.startsWith("TRANSFER_OUT_"));
-    const hasCorroboratedMerchantSpend =
-      input.hasMerchantCounterparty === true &&
-      (classification.analyticsClass === "consumer_spend" ||
-        classification.analyticsClass === "refund_or_reversal");
-    if (hasCorroboratedTransfer || hasCorroboratedMerchantSpend) {
-      return { state: "not_required", reason: null };
-    }
-    return { state: "needs_review", reason: "low_provider_confidence" };
   }
   if (classification.analyticsClass === "unknown") {
     return { state: "needs_review", reason: "unknown_provider_intent" };

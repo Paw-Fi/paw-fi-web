@@ -24,7 +24,7 @@ const stored = (
 });
 const incoming = (id: string, date: string, amount: number) => ({
   provider_transaction_id: id,
-  date,
+  posted_date: date,
   amount_cents: amount,
   currency: "USD",
   type: "expense" as const,
@@ -59,18 +59,21 @@ Deno.test("a stored row is matched once, by its bank date and amount", () => {
   );
 });
 
-Deno.test("only a charge still pending at the disconnect matches a later day", () => {
-  const records = [
-    incoming("posted", "2026-11-22", 1200),
-    incoming("new", "2026-11-23", 700),
-    incoming("late", "2026-12-20", 900),
-  ];
-  assertEquals(
-    pairs(records, [
-      stored("1", "2026-11-20", 1200, {}, true),
-      stored("2", "2026-11-20", 700),
-      stored("3", "2026-11-20", 900, {}, true),
-    ]),
-    { posted: "1" },
-  );
-});
+Deno.test(
+  "only a charge still pending at the disconnect matches a later day",
+  () => {
+    const records = [
+      incoming("posted", "2026-11-22", 1200),
+      incoming("new", "2026-11-23", 700),
+      incoming("late", "2026-12-20", 900),
+    ];
+    assertEquals(
+      pairs(records, [
+        stored("1", "2026-11-20", 1200, {}, true),
+        stored("2", "2026-11-20", 700),
+        stored("3", "2026-11-20", 900, {}, true),
+      ]),
+      { posted: "1" },
+    );
+  },
+);

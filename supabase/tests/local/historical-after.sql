@@ -131,6 +131,56 @@ begin
   end if;
 end $$;
 
+-- 20261229110400_stored_bank_payments_follow_the_rules.sql: every stored bank
+-- payment counts for what it is, once, and nothing else about it has changed.
+do $$
+declare
+  v_user constant uuid := 'd1150000-0000-4000-8000-000000000051';
+  v_wrong text;
+begin
+  select string_agg(format('%s is %s/%s/%s/%s/%s', right(e.id::text, 2), e.type, e.analytics_class,
+    e.analytics_spending_multiplier, e.classification_review_state, coalesce(e.deleted_reason, 'live')), ', ' order by e.id)
+  into v_wrong
+  from (values
+    -- Nobody knows it: it counts by its direction, and may be asked about.
+    ('61', 'expense', 'unknown', 1, 'needs_review', null, 2150, '55'),
+    ('62', 'expense', 'consumer_spend', 1, 'not_required', null, 3420, '55'),
+    ('63', 'expense', 'unknown', 1, 'needs_review', null, 1200, '55'),
+    ('64', 'expense', 'debt_payment', 0, 'user_override', null, 8000, '55'),
+    ('65', 'expense', 'transfer_out', 0, 'not_required', null, 30000, '55'),
+    ('66', 'income', 'transfer_in', 0, 'not_required', null, 30000, '56'),
+    ('67', 'expense', 'bank_fee', 1, 'not_required', null, 490, '55'),
+    -- One payment with what the user had written down, in the user's words.
+    ('68', 'expense', 'consumer_spend', 1, 'not_required', 'bank_payment_matched', 4500, '55'),
+    ('69', 'expense', 'consumer_spend', 1, 'not_required', null, 4500, '57')
+  ) expected(id, type, class, spends, state, hidden_as, cents, wallet)
+  join public.expenses e on e.id = ('d1150000-0000-4000-8000-0000000000' || expected.id)::uuid
+  where (e.type::text, e.analytics_class, e.analytics_spending_multiplier, e.classification_review_state, e.deleted_reason,
+      e.amount_cents, e.account_id, e.analytics_counts_toward_income)
+    is distinct from (expected.type, expected.class, expected.spends, expected.state, expected.hidden_as,
+      expected.cents, ('d1150000-0000-4000-8000-0000000000' || expected.wallet)::uuid, false);
+  if v_wrong is not null then
+    raise exception 'Stored bank payments do not follow the rules: %', v_wrong;
+  end if;
+  if (select count(*) from public.expenses e where e.user_id = v_user) <> 9 then
+    raise exception 'A stored bank payment was lost or added';
+  end if;
+  if not exists (
+    select from public.expenses own
+    join public.bank_payment_matches held on held.expense_id = own.id and held.separated_at is null
+    where own.id = 'd1150000-0000-4000-8000-000000000069'
+      and held.bank_expense_id = 'd1150000-0000-4000-8000-000000000068'
+      and own.provider_transaction_id = 'historical-68' and own.category = 'Sonntagsfrühstück'
+      and own.raw_text = 'Brötchen' and own.date = '2026-11-09'
+  ) then raise exception 'The entry and its bank payment are not one, or the entry lost its words';
+  end if;
+  -- Again: nothing is left to do.
+  if (public.repair_bank_payments_v1(v_user) - 'totals') is distinct from jsonb_build_object(
+    'payments_before', 8, 'payments_after', 8, 'open_before', 2, 'open_after', 2, 'matched', 0, 'turned', 0
+  ) then raise exception 'The repair is not finished after one run';
+  end if;
+end $$;
+
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'd1150000-0000-4000-8000-000000000011', true);
 do $$

@@ -39,6 +39,22 @@ test("a detailed code wins, and an unknown detailed code falls back to its top-l
   assert.equal(mapPlaidPersonalFinanceCategory({ detailed: " transportation_gas " }), "fuel gas");
 });
 
+test("codes that only the second version of the provider's categories has", () => {
+  for (const [primary, detailed, category] of [
+    ["INCOME", "INCOME_SALARY", "salary"],
+    ["INCOME", "INCOME_CONTRACTOR", "freelance income"],
+    ["INCOME", "INCOME_GIG_ECONOMY", "freelance income"],
+    ["INCOME", "INCOME_RENTAL", "rental income"],
+    ["TRANSFER_OUT", "TRANSFER_OUT_CRYPTO", "investments"],
+    // Borrowed money is no income.
+    ["LOAN_DISBURSEMENTS", "LOAN_DISBURSEMENTS_PERSONAL", "transfers"],
+    ["LOAN_DISBURSEMENTS", null, "transfers"],
+  ]) {
+    assert.equal(mapPlaidPersonalFinanceCategory({ primary, detailed }), category, detailed ?? primary);
+    assert.ok(ALLOWED_CATEGORIES.has(category));
+  }
+});
+
 test("an unknown code is never guessed from its spelling", () => {
   for (const code of ["CARD_SERVICES", "SCARCE_GOODS", "HEALTHCARE_PLANS", "SPORTSBOOK", "RENTAL_CARS_X"])
     assert.equal(mapPlaidPersonalFinanceCategory({ detailed: code, primary: code }), "other", code);

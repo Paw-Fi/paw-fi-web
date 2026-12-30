@@ -55,6 +55,7 @@ import {
   assertAccountInScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
+import { matchSavedEntries } from "../shared/bank-expense-projection.ts";
 import { buildImportRequestKey } from "../shared/import-dedupe.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import {
@@ -2148,6 +2149,17 @@ export async function saveTransactionsBatchInternal(
         errorCodes: [...new Set(rowWriteFailureCodes)].slice(0, 10),
         isFileImport: fileImportLease !== null,
       },
+    });
+  }
+  const savedIds = results
+    .filter((result) => result.success)
+    .map((result) => result.id);
+  if (savedIds.length > 1) {
+    await matchSavedEntries({
+      supabase,
+      expenseIds: savedIds,
+      functionName: "save-transactions-batch",
+      userId: resolvedUserId,
     });
   }
 

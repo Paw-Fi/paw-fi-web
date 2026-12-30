@@ -687,6 +687,8 @@ async function cleanupRetentionData(
     .from("bank_transaction_raw")
     .delete()
     .eq("provider", PLAID_PROVIDER)
+    // One that could not be stored yet has no other copy.
+    .is("failed_at", null)
     .lt("created_at", rawPayloadCutoff);
 
   if (rawTransactionsError) {

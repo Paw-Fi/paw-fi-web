@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 // Bank detection saves a payment twice a month as daily x 15, under the key of
 // the series it saved before as semi_monthly, and none for a series of the user.
+// It knows a payee in any script.
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { SupabaseClient } from "../shared/bank-sync.ts";
 import { refreshPlaidRecurringTemplates } from "../shared/plaid-recurring.ts";
@@ -161,6 +162,32 @@ Deno.test(
     assertEquals(next.updated[0].deleted_at, null);
   },
 );
+
+Deno.test("a payee is known in any script, and a key saved before stays", async () => {
+  const keys = {
+    "Acme Payroll": "acme payroll",
+    "Café Zoë 4711": "caf zo",
+    "東京ガス": "東京ガス",
+    "電気": "電気",
+    "ООО Ромашка №12": "ооо ромашка",
+    "شركة الكهرباء": "شركة الكهرباء",
+  };
+  const ledger = Object.keys(keys).flatMap((merchant, place) =>
+    [-61, -31, -1].map((offset, index) => ({
+      ...payment(offset, place * 10 + index),
+      merchant,
+      raw_text: merchant,
+    }))
+  );
+  const { client, inserted } = database(ledger, []);
+  await refresh(client);
+  assertEquals(
+    inserted
+      .map((row) => String(row.idempotency_key).split("|").at(-1))
+      .sort(),
+    Object.values(keys).map((key) => `${key}:monthly`).sort(),
+  );
+});
 
 Deno.test("payments of a series the user made get no second one", async () => {
   const ledger = [-47, -31, -16, -1].map(payment);

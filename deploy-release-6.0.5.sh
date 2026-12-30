@@ -9,7 +9,7 @@
 #   ./deploy-release-6.0.5.sh --prod
 #   (--dev targets the development project instead)
 #
-# All 112 functions are deployed, not only the changed ones: from this release
+# All 113 functions are deployed, not only the changed ones: from this release
 # on every function reads the Supabase keys through shared/supabase-keys.ts,
 # so every one of them is new. Left out on purpose, although they are in the
 # repository: the abandoned Goals functions, associate-recurring-series,
@@ -117,6 +117,7 @@ FUNCTIONS=(
   siri-assistant
   sitemap-generator
   skip-recurring-occurrence
+  sort-bank-payments
   stripe-user-offboarding-cleanup
   stripe-webhook
   subscription-founder-followup
@@ -198,6 +199,7 @@ NO_VERIFY_JWT=(
   save-wallet-transaction
   send-email
   skip-recurring-occurrence
+  sort-bank-payments
   stripe-user-offboarding-cleanup
   stripe-webhook
   subscription-founder-followup

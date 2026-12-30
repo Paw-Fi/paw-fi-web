@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { client } from "./actors.mjs";
 import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 import { account, startPlaidStub, txn } from "./plaid-stub.mjs";
@@ -184,12 +185,13 @@ const removeMember = async (owner, householdId, member) =>
 // ---- Bank (Plaid stub) -------------------------------------------------
 const internal = () => ({ headers: { "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET } });
 async function drainJobs(connectionId) {
-  for (let round = 0; round < 8; round += 1) {
+  for (let round = 0; round < 60; round += 1) {
     const [{ queued }] = await sqlJson(`select count(*)::int as queued from public.bank_sync_jobs
       where bank_connection_id = ${literal(connectionId)}
         and (status = 'processing' or (status = 'pending' and (next_attempt_at is null or next_attempt_at <= now())))`);
     if (queued === 0) return;
     await ok(null, "bank-sync-processor", {}, internal());
+    await delay(200); // The first import can still be running since the exchange has started it.
   }
   assert.fail(`sync jobs for ${connectionId} did not drain`);
 }

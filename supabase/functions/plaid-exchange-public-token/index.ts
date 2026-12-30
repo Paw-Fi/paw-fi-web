@@ -38,7 +38,7 @@ import {
 } from "../shared/plaid-update-mode.ts";
 import { decryptSecret, encryptSecret } from "../shared/token-encryption.ts";
 import {
-  loadLinkedWalletsForBankAccounts,
+  ensureBankWallets,
   sanitizeOptionalUuid,
   upsertBankConnection,
   upsertPlaidAccounts,
@@ -51,6 +51,59 @@ const INTERNAL_SERVICE_SECRET = Deno.env.get("INTERNAL_SERVICE_SECRET");
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error("Supabase credentials missing for plaid-exchange-public-token");
+}
+
+/**
+ * Starts the first sync now instead of with the next scheduled run, which picks
+ * the queued job up if this fails. The processor reports its own failures.
+ */
+async function kickSyncProcessor(params: {
+  connectionId: string;
+  linkSessionId: string | null;
+}): Promise<void> {
+  try {
+    const response = await fetch(
+      `${SUPABASE_URL}/functions/v1/bank-sync-processor`,
+      {
+        method: "POST",
+        // Includes the gateway JWT when one is configured, so the kick also
+        // passes a gateway that verifies JWTs, like the processor's own
+        // internal calls.
+        headers: {
+          "Content-Type": "application/json",
+          ...buildInternalInvokeHeaders(INTERNAL_SERVICE_SECRET!),
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    const answer = await response.text();
+    if (!response.ok) {
+      throw new Error(
+        `Immediate bank-sync-processor trigger failed: ${response.status} ${answer}`,
+      );
+    }
+    console.log(
+      `[plaid-exchange] Immediate bank-sync-processor run for connection ${params.connectionId}: ${answer}`,
+    );
+  } catch (error) {
+    console.error(
+      `[plaid-exchange] Immediate bank-sync-processor trigger failed for connection ${params.connectionId}`,
+      error,
+    );
+    await reportEdgeFunctionError({
+      functionName: "plaid-exchange-public-token",
+      error,
+      severity: "warning",
+      code: "SYNC_PROCESSOR_KICK_FAILED",
+      recovery: "degraded",
+      persistence: "persisted",
+      context: {
+        stage: "trigger_bank_sync_processor",
+        connection_id: params.connectionId,
+        link_session_id: params.linkSessionId,
+      },
+    });
+  }
 }
 
 interface ExchangeRequest {
@@ -337,13 +390,15 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", 
             `[plaid-exchange] Idempotent request detected, returning existing connection: ${existingConnection.id}`,
           );
 
-          const linkedWallets = await loadLinkedWalletsForBankAccounts({
+          const linkedWallets = await ensureBankWallets({
             supabase,
             userId: authResult.userId,
-            targetHouseholdId,
+            bankConnectionId: existingConnection.id,
+            householdId: targetHouseholdId,
             bankAccountIds: (existingAccounts || []).map((account: any) =>
               String(account.id || ""),
             ),
+            functionName: "plaid-exchange-public-token",
           });
 
           return new Response(
@@ -435,11 +490,13 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", 
           bankConnectionId: existingConnection.id,
           accounts: recoveredAccounts,
         });
-        const recoveredWallets = await loadLinkedWalletsForBankAccounts({
+        const recoveredWallets = await ensureBankWallets({
           supabase,
           userId: authResult.userId,
-          targetHouseholdId,
+          bankConnectionId: existingConnection.id,
+          householdId: targetHouseholdId,
           bankAccountIds: recovered.records.map((account) => account.id),
+          functionName: "plaid-exchange-public-token",
         });
         const recoveredEnqueue = await enqueuePlaidSyncJob({
           supabase,
@@ -693,6 +750,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", 
             JSON.stringify({
               error:
                 "Trial and free users can only keep one active bank connection. Reconnect the existing bank instead.",
+              errorCode: "plaid_connection_limit_reached",
             }),
             {
               status: 403,
@@ -788,7 +846,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", 
         accessTokenEncrypted: encryptedToken,
         refreshTokenEncrypted: null,
         expiresAt: null,
-        countryCode: body.countryCode?.toUpperCase() || "US",
+        countryCode: body.countryCode || null,
         idempotencyKey,
         householdId: targetHouseholdId,
         actorUserId: authResult.userId,
@@ -890,11 +948,14 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", 
         accounts: accountsToUpsert,
       });
 
-      const linkedWallets = await loadLinkedWalletsForBankAccounts({
+      const linkedWallets = await ensureBankWallets({
         supabase,
         userId: authResult.userId,
-        targetHouseholdId,
+        bankConnectionId: connectionId,
+        householdId:
+          targetHouseholdId ?? connectionState.household_id ?? null,
         bankAccountIds: upsertAccountsResult.records.map((record) => record.id),
+        functionName: "plaid-exchange-public-token",
       });
 
       responseAccounts = upsertAccountsResult.records.map((record) => ({
@@ -918,79 +979,18 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", 
       const shouldKickProcessorNow =
         enqueueResult.enqueued || enqueueResult.duplicate;
       if (shouldKickProcessorNow && SUPABASE_URL && INTERNAL_SERVICE_SECRET) {
-        try {
-          console.log(
-            `[plaid-exchange] Triggering immediate bank-sync-processor run for connection ${connectionId}`,
-          );
-          const processorResponse = await fetch(
-            `${SUPABASE_URL}/functions/v1/bank-sync-processor`,
-            {
-              method: "POST",
-              // Includes the gateway JWT when one is configured, so the kick
-              // also passes a gateway that verifies JWTs, like the processor's
-              // own internal calls.
-              headers: {
-                "Content-Type": "application/json",
-                ...buildInternalInvokeHeaders(INTERNAL_SERVICE_SECRET),
-              },
-              body: JSON.stringify({}),
-            },
-          );
-
-          if (!processorResponse.ok) {
-            const processorError = await processorResponse.text();
-            console.error(
-              `[plaid-exchange] Immediate bank-sync-processor trigger failed for connection ${connectionId}: ${processorResponse.status} ${processorError}`,
-            );
-            // The sync job is queued; the scheduled processor run picks it up
-            // and the processor reports its own failures.
-            await reportEdgeFunctionError({
-              functionName: "plaid-exchange-public-token",
-              error: new Error(
-                `Immediate bank-sync-processor trigger failed: ${processorResponse.status} ${processorError}`,
-              ),
-              severity: "warning",
-              code: "SYNC_PROCESSOR_KICK_FAILED",
-              recovery: "degraded",
-              persistence: "persisted",
-              context: {
-                stage: "trigger_bank_sync_processor",
-                connection_id: connectionId,
-                processor_status: processorResponse.status,
-                link_session_id: body.linkSessionId || null,
-              },
-            });
-          } else {
-            const processorPayload = await processorResponse
-              .json()
-              .catch(() => null);
-            console.log(
-              "[plaid-exchange] Immediate bank-sync-processor response",
-              JSON.stringify({
-                connectionId,
-                payload: processorPayload,
-              }),
-            );
+        // The run also does the jobs of other users, so nobody waits for it.
+        const kicked = kickSyncProcessor({
+          connectionId,
+          linkSessionId: body.linkSessionId || null,
+        });
+        const runtime = (
+          globalThis as {
+            EdgeRuntime?: { waitUntil?: (task: Promise<unknown>) => void };
           }
-        } catch (processorError) {
-          console.error(
-            `[plaid-exchange] Immediate bank-sync-processor trigger threw for connection ${connectionId}`,
-            processorError,
-          );
-          await reportEdgeFunctionError({
-            functionName: "plaid-exchange-public-token",
-            error: processorError,
-            severity: "warning",
-            code: "SYNC_PROCESSOR_KICK_FAILED",
-            recovery: "degraded",
-            persistence: "persisted",
-            context: {
-              stage: "trigger_bank_sync_processor",
-              connection_id: connectionId,
-              link_session_id: body.linkSessionId || null,
-            },
-          });
-        }
+        ).EdgeRuntime;
+        if (runtime?.waitUntil) runtime.waitUntil(kicked);
+        else await kicked;
       } else if (!INTERNAL_SERVICE_SECRET) {
         console.warn(
           `[plaid-exchange] INTERNAL_SERVICE_SECRET missing, initial sync will wait for cron for connection ${connectionId}`,

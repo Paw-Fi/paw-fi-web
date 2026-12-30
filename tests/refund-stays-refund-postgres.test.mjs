@@ -61,9 +61,9 @@ async function editWrite(stored, updates) {
 /** Applies the handler's write to the stored row; answers what the row counts as afterwards. */
 async function afterEdit(db, stored, updates) {
   const write = await editWrite(stored, updates);
-  const { category, analytics_class, classification_source, user_overrides } = write;
-  await db.query(`update public.expenses set category = $2, analytics_class = $3, classification_source = $4,
-    user_overrides = $5 where id = $1`, [stored.id, category, analytics_class, classification_source, user_overrides]);
+  // What the payment is follows from these in the database.
+  const { category, user_overrides } = write;
+  await db.query("update public.expenses set category = $2, user_overrides = $3 where id = $1", [stored.id, category, user_overrides]);
   return (await rows(db, `select ${COUNTING} from public.expenses where id = $1`, [stored.id]))[0];
 }
 
@@ -74,15 +74,37 @@ test("a refund whose category is changed still lowers spending and is not income
     ["refund_or_reversal", -1, false], "the import stores the credit as a refund");
 
   assert.deepEqual(await afterEdit(db, refund, { category: "clothing" }),
-    { class: "refund_or_reversal", multiplier: -1, income: false, source: "user_override", category: "clothing" });
+    { class: "refund_or_reversal", multiplier: -1, income: false, source: "user_category", category: "clothing" });
   // Unchanged: a purchase in another category is spending.
   assert.deepEqual(await afterEdit(db, purchase, { category: "clothing" }),
-    { class: "consumer_spend", multiplier: 1, income: false, source: "user_override", category: "clothing" });
+    { class: "consumer_spend", multiplier: 1, income: false, source: "user_category", category: "clothing" });
 });
 
 test("the categories that say what a bank row is still do: a refund filed under transfers is a transfer", async (t) => {
   const db = await fullSchema(t);
   const { refund } = await bankRows(db, await createUser(db));
   assert.deepEqual(await afterEdit(db, refund, { category: "transfers" }),
-    { class: "transfer_in", multiplier: 0, income: false, source: "user_override", category: "transfers" });
+    { class: "transfer_in", multiplier: 0, income: false, source: "user_category", category: "transfers" });
+});
+
+// The edit sheet of the page after connecting a bank always sends the category.
+// Correcting the date of a payment the user had called a transfer made it spending.
+test("an edit that sends the category as it was leaves the type alone, unless nobody has said what it is", async (t) => {
+  const db = await fullSchema(t);
+  const { purchase } = await bankRows(db, await createUser(db));
+  const typeAfter = async (category = purchase.category) => {
+    const [stored] = await rows(db, "select * from public.expenses where id = $1", [purchase.id]);
+    const counted = await afterEdit(db, stored, { category, date: "2026-11-11" });
+    return [counted.class, counted.source];
+  };
+  const set = (values) => db.query(`update public.expenses set ${values} where id = $1`, [purchase.id]);
+  assert.deepEqual(await typeAfter(), ["consumer_spend", "plaid_pfc_v2"], "the bank's word");
+  await set("analytics_class = 'transfer_out', classification_source = 'user_override'");
+  const answered = ["transfer_out", "user_override"];
+  assert.deepEqual(await typeAfter(), answered, "the user's answer");
+  await set("category = null, provider_fields = provider_fields - 'category'");
+  assert.deepEqual(await typeAfter("uncategorized"), answered, "how the app says that there is none");
+  assert.deepEqual(await typeAfter("groceries"), ["consumer_spend", "user_category"]);
+  await set("raw_provider_payload = raw_provider_payload - 'personal_finance_category', user_overrides = '{}', category = null");
+  assert.deepEqual(await typeAfter("gifts"), ["consumer_spend", "user_category"], "nobody had said what it is");
 });

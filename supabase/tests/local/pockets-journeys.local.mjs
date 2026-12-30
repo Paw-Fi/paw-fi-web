@@ -1066,16 +1066,16 @@ test("regression: bank-origin rows count by their posted classification, wait wh
   assert.deepEqual(await sqlJson(`select id, analytics_class, analytics_is_final, analytics_spending_multiplier::int as multiplier
     from public.expenses where bank_account_id = ${literal(bankAccountId)} order by provider_transaction_id`).then((rows) =>
     rows.map(({ id, ...rest }) => [Object.keys(bank).find((key) => bank[key] === id), rest])), [
-    ["fee", { analytics_class: "bank_fee", analytics_is_final: true, multiplier: 0 }],
+    ["fee", { analytics_class: "bank_fee", analytics_is_final: true, multiplier: 1 }],
     ["pending", { analytics_class: "consumer_spend", analytics_is_final: false, multiplier: 0 }],
     ["posted", { analytics_class: "consumer_spend", analytics_is_final: true, multiplier: 1 }],
     ["refund", { analytics_class: "refund_or_reversal", analytics_is_final: true, multiplier: -1 }],
     ["transfer", { analytics_class: "transfer_out", analytics_is_final: true, multiplier: 0 }],
   ], "the provider classification the Pockets rely on");
-  // 4500 posted - 500 refund. The pending purchase, the transfer and the
-  // bank's own fee (class bank_fee, multiplier 0) are not Pocket spending.
-  let plan = await assertSpend(owner, { month }, { Fees: 0, Food: 4000, Home: 0 });
-  assert.deepEqual(unassigned(plan), [], "a pending purchase, a transfer or a bank fee is not unassigned spending");
+  // 4500 posted - 500 refund, and the bank's own fee. The pending purchase and
+  // the transfer are not Pocket spending.
+  let plan = await assertSpend(owner, { month }, { Fees: 250, Food: 4000, Home: 0 });
+  assert.deepEqual(unassigned(plan), [], "a pending purchase or a transfer is not unassigned spending");
 
   // Only final rows with a spending effect take part in Pocket decisions.
   for (const id of [bank.pending, bank.transfer]) {
@@ -1088,26 +1088,26 @@ test("regression: bank-origin rows count by their posted classification, wait wh
   await sql(`update public.expenses set deleted_at = now(), deleted_reason = 'provider_removed', provider_deleted_at = now()
     where id = ${literal(bank.pending)}`);
   await insertBank(bankRow(replacement, "replacement", "2026-02-04", "groceries", 3100));
-  await assertSpend(owner, { month }, { Fees: 0, Food: 7100, Home: 0 });
+  await assertSpend(owner, { month }, { Fees: 250, Food: 7100, Home: 0 });
 
   // The user adds the posted purchase and the refund to Home.
   assert.equal((await assign(owner, [
     { expenseId: bank.posted, pocketId: home, state: "include" }, { expenseId: bank.refund, pocketId: home, state: "include" },
   ])).success, true);
-  await assertSpend(owner, { month }, { Fees: 0, Food: 3100, Home: 4000 });
+  await assertSpend(owner, { month }, { Fees: 250, Food: 3100, Home: 4000 });
 
   // The user recategorises, then deletes, the replacement purchase.
   await edit(owner, replacement, { category: "household" });
-  await assertSpend(owner, { month }, { Fees: 0, Food: 0, Home: 7100 });
+  await assertSpend(owner, { month }, { Fees: 250, Food: 0, Home: 7100 });
   assert.equal((await ok(owner, "delete-expense", { expenseId: replacement })).deletedCount, 1);
-  await assertSpend(owner, { month }, { Fees: 0, Food: 0, Home: 4000 });
+  await assertSpend(owner, { month }, { Fees: 250, Food: 0, Home: 4000 });
 
   // The bank removes the refund; Track automatically returns the purchase to Food.
   await sql(`update public.expenses set deleted_at = now(), deleted_reason = 'provider_removed', provider_deleted_at = now()
     where id = ${literal(bank.refund)}`);
-  await assertSpend(owner, { month }, { Fees: 0, Food: 0, Home: 4500 });
+  await assertSpend(owner, { month }, { Fees: 250, Food: 0, Home: 4500 });
   assert.equal((await assign(owner, [{ expenseId: bank.posted, membershipPolicy: "automatic" }])).success, true);
-  plan = await assertSpend(owner, { month }, { Fees: 0, Food: 4500, Home: 0 });
+  plan = await assertSpend(owner, { month }, { Fees: 250, Food: 4500, Home: 0 });
   assert.deepEqual(unassigned(plan), []);
 });
 

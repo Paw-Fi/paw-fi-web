@@ -1,32 +1,39 @@
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { client } from "./actors.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import { anonKey, api, client } from "./actors.mjs";
 import { actor, call, grantPlus, literal, ok, sharedSpace, sqlJson } from "./edge-http.mjs";
 import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
+import { startProviderStub } from "./provider-stub.mjs";
 
-// The bank-sync review reads of Mobile (core/plaid/widgets/plaid_sync_review_page.dart
-// and core/navigation/main_menu_screen.dart), with the exact parameters it sends:
-// get_plaid_sync_review_transactions_v3, get_plaid_transfer_suggestions_v1,
-// get_mobile_bank_connection_sync_snapshot, get_latest_bank_connection_sync_at.
-// Desktop calls none of them. Bank rows are created the way
-// bank-sync-journeys.local.mjs creates them: real Plaid Edge Functions against
-// the deterministic stub in plaid-stub.mjs. Expected rows are written out by
-// hand from the fixtures.
+// What the apps read and answer about bank payments, with the exact parameters
+// they send: get_bank_payment_questions_v1 and its answers
+// (set_transaction_analytics_override_group_v1, join_bank_payment_v1,
+// separate_bank_payment_v1), get_mobile_bank_connection_sync_snapshot and
+// get_latest_bank_connection_sync_at. get_plaid_sync_review_transactions_v3 and
+// get_plaid_transfer_suggestions_v1 are only read by the review page of Mobile up
+// to 6.0.5: they and their scenarios go once everybody has updated. Bank rows are
+// created the way bank-sync-journeys.local.mjs creates them: real Plaid Edge
+// Functions against the deterministic stub in plaid-stub.mjs. Expected rows are
+// written out by hand from the fixtures.
 // Edge endpoints exercised (register in backend-inventory.mjs):
 // "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor",
-// "plaid-sync-transactions", "plaid-webhook", "plaid-item-control".
-// Review resolution uses the page's own RPCs: set_transaction_analytics_override_group_v1.
+// "plaid-sync-transactions", "plaid-webhook", "plaid-item-control",
+// "sort-bank-payments", "save-expense", "update-expense".
 
 const internal = () => ({ headers: { "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET } });
 let stub;
-before(async () => { stub = await startPlaidStub(); });
-after(async () => { await stub?.close(); });
+let ai;
+before(async () => { [stub, ai] = await Promise.all([startPlaidStub(), startProviderStub()]); });
+after(async () => { await Promise.all([stub?.close(), ai?.close()]); });
 
 const day = (value) => `2026-11-${String(value).padStart(2, "0")}`;
 const groceries = { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_GROCERIES", merchant: "Synthetic Market" };
 const transferOut = { primary: "TRANSFER_OUT", detailed: "TRANSFER_OUT_ACCOUNT_TRANSFER" };
 const transferIn = { primary: "TRANSFER_IN", detailed: "TRANSFER_IN_ACCOUNT_TRANSFER" };
+// The bank does not say what it is.
+const unnamed = { primary: "OTHER", detailed: "OTHER_OTHER", confidence: "LOW" };
 const spend = (id, accountId, amount, date, extra = {}) => txn({ id, accountId, amount, date, ...extra });
 
 // A Plaid item; `second` adds a credit card ("card") or a savings account ("savings").
@@ -62,12 +69,13 @@ async function connect(user, item) {
   return reply.connectionId;
 }
 async function drainJobs(connectionId) {
-  for (let round = 0; round < 8; round += 1) {
+  for (let round = 0; round < 60; round += 1) {
     const [{ queued }] = await sqlJson(`select count(*)::int as queued from public.bank_sync_jobs
       where bank_connection_id = ${literal(connectionId)}
         and (status = 'processing' or (status = 'pending' and (next_attempt_at is null or next_attempt_at <= now())))`);
     if (queued === 0) return;
     await ok(null, "bank-sync-processor", {}, internal());
+    await delay(200); // The first import can still be running since the exchange has started it.
   }
   assert.fail(`sync jobs for ${connectionId} did not drain`);
 }
@@ -90,14 +98,14 @@ const accountIds = async (connectionId) => Object.fromEntries((await sqlJson(`se
   from public.bank_accounts where bank_connection_id = ${literal(connectionId)}`)).map(({ id, provider_account_id: p }) => [p, id]));
 // Expense ids keyed by Plaid transaction id, plus review state, read back from the table.
 const plaidRows = async (userId) => Object.fromEntries((await sqlJson(`select id, provider_transaction_id as txn,
-  deleted_at is not null as deleted, classification_review_state as state, classification_review_reason as reason
+  deleted_at is not null as deleted, analytics_class as class, classification_source as source, classification_review_state as state
   from public.expenses where user_id = ${literal(userId)} and provider = 'plaid'`)).map((row) => [row.txn, row]));
 const connectionRow = async (id) => (await sqlJson(`select status, item_status, relink_state,
   floor(extract(epoch from last_successful_sync_at) * 1000)::bigint as last_success,
   floor(extract(epoch from last_synced_at) * 1000)::bigint as last_synced
   from public.bank_connections where id = ${literal(id)}`))[0];
 
-// The review page's calls, parameter for parameter.
+// The calls of the review page up to 6.0.5, parameter for parameter.
 const reviewPage = (user, connectionId, bankAccountIds, { cursor = null, limit = 200, householdId = null, userId = user.id } = {}) =>
   user.client.rpc("get_plaid_sync_review_transactions_v3", {
     p_user_id: userId, p_bank_connection_id: connectionId, p_bank_account_ids: bankAccountIds,
@@ -109,9 +117,8 @@ const transferSuggestions = (user, connectionId, bankAccountIds, { householdId =
   user.client.rpc("get_plaid_transfer_suggestions_v1", {
     p_user_id: userId, p_bank_connection_id: connectionId, p_bank_account_ids: bankAccountIds, p_household_id: householdId,
   });
-// The review page resolves a row needing review with the group RPC, any other row with the single one.
-const classify = (user, expenseId, analyticsClass, { group = false, userId = user.id } = {}) =>
-  user.client.rpc(group ? "set_transaction_analytics_override_group_v1" : "set_transaction_analytics_override_v1", {
+const classify = (user, expenseId, analyticsClass, { userId = user.id } = {}) =>
+  user.client.rpc("set_transaction_analytics_override_group_v1", {
     p_user_id: userId, p_expense_id: expenseId, p_analytics_class: analyticsClass,
   });
 const syncSnapshot = (user, connectionId) =>
@@ -140,17 +147,17 @@ const reviewFields = ["id", "user_id", "contact_id", "household_id", "date", "am
 test("bank-review: the review list holds every imported row of the chosen accounts, rows needing review first, and pages without gaps", { timeout: 180_000 }, async () => {
   const owner = await actor();
   await grantPlus(owner.id);
-  const { item, chk, other: card } = bankItem({ second: "card" });
+  const { item, chk, other: sav } = bankItem({ second: "savings" });
   item.page({ added: [
-    spend("r1", chk, 25, day(3), groceries),
-    spend("r2", chk, 18, day(4), { ...groceries, confidence: "LOW" }),
-    spend("r3", card, 9, day(5), { primary: "OTHER", detailed: "OTHER_OTHER" }),
+    spend("r1", chk, 25, day(3), { ...groceries, confidence: "LOW" }),
+    spend("r2", chk, 18, day(4), unnamed),
+    spend("r3", sav, 9, day(5), unnamed),
     spend("r4", chk, 12.34, day(6), { pending: true }),
     spend("r5", chk, -2000, day(1), { primary: "INCOME", detailed: "INCOME_WAGES", name: "Synthetic payroll" }),
   ] });
   const connectionId = await connect(owner, item);
   const banks = await accountIds(connectionId);
-  const all = [banks[chk], banks[card]];
+  const all = [banks[chk], banks[sav]];
   const rows = await plaidRows(owner.id);
   const id = (txnId) => rows[txnId].id;
 
@@ -159,20 +166,24 @@ test("bank-review: the review list holds every imported row of the chosen accoun
     "needs-review rows first, then newest first");
   assert.deepEqual([full.has_more, full.next_cursor, full.unresolved_count], [false, null, 2]);
   assert.deepEqual(full.items.map(({ classification_review_state: state, classification_review_reason: reason }) => [state, reason]), [
-    ["needs_review", "unknown_provider_intent"], ["needs_review", "low_provider_confidence"],
+    ["needs_review", "unknown_provider_intent"], ["needs_review", "unknown_provider_intent"],
     ["not_required", null], ["not_required", null], ["not_required", null],
   ]);
   for (const row of full.items) {
     for (const key of reviewFields) assert(Object.hasOwn(row, key), `review item lacks ${key}`);
   }
   const byId = Object.fromEntries(full.items.map((row) => [row.id, row]));
+  const wallets = Object.fromEntries((await sqlJson(`select id, linked_bank_account_id as bank from public.accounts
+    where user_id = ${literal(owner.id)}`)).map((wallet) => [wallet.bank, wallet.id]));
+  assert.deepEqual(sortedIds(Object.keys(wallets)), sortedIds(all), "every account has its wallet");
   const shape = (row) => [row.amount_cents, row.currency, row.type, row.date, row.provider_pending, row.analytics_is_final,
     row.bank_account_id, row.account_id, row.household_id, row.user_id];
-  assert.deepEqual(shape(byId[id("r1")]), [2500, "USD", "expense", day(3), false, true, banks[chk], null, null, owner.id]);
+  const [inChecking, inSavings] = [banks[chk], banks[sav]].map((bank) => [bank, wallets[bank], null, owner.id]);
+  assert.deepEqual(shape(byId[id("r1")]), [2500, "USD", "expense", day(3), false, true, ...inChecking]);
   assert.equal(byId[id("r1")].merchant, "Synthetic Market");
-  assert.deepEqual(shape(byId[id("r3")]), [900, "USD", "expense", day(5), false, true, banks[card], null, null, owner.id]);
-  assert.deepEqual(shape(byId[id("r4")]), [1234, "USD", "expense", day(6), true, false, banks[chk], null, null, owner.id]);
-  assert.deepEqual(shape(byId[id("r5")]), [200000, "USD", "income", day(1), false, true, banks[chk], null, null, owner.id]);
+  assert.deepEqual(shape(byId[id("r3")]), [900, "USD", "expense", day(5), false, true, ...inSavings]);
+  assert.deepEqual(shape(byId[id("r4")]), [1234, "USD", "expense", day(6), true, false, ...inChecking]);
+  assert.deepEqual(shape(byId[id("r5")]), [200000, "USD", "income", day(1), false, true, ...inChecking]);
 
   // Account scope: only the checking account's rows and its unresolved count.
   const checking = await data(reviewPage(owner, connectionId, [banks[chk]]));
@@ -195,18 +206,19 @@ test("bank-review: the review list holds every imported row of the chosen accoun
   } while (cursor);
   assert.deepEqual(pages, [["r3", "r2"].map(id), ["r4", "r1"].map(id), ["r5"].map(id)]);
 
-  // The user resolves r2 as a purchase (the review page's call for a row needing review): it leaves the group.
-  const resolvedIds = (await data(classify(owner, id("r2"), "consumer_spend", { group: true }))).updated_ids;
+  // The user says r2 is a purchase: it leaves the group.
+  const resolvedIds = (await data(classify(owner, id("r2"), "consumer_spend"))).updated_ids;
   assert.deepEqual(resolvedIds, [id("r2")]);
   const resolved = await data(reviewPage(owner, connectionId, all));
   assert.deepEqual(resolved.items.map((row) => row.id), ["r3", "r4", "r2", "r1", "r5"].map(id));
   assert.equal(resolved.unresolved_count, 1);
   const r2 = resolved.items.find((row) => row.id === id("r2"));
+  // An answer covers the payee's payments, so it is no edit of this one.
   assert.deepEqual([r2.analytics_class, r2.classification_source, r2.classification_review_state, r2.classification_review_reason],
-    ["consumer_spend", "user_override", "user_override", null]);
+    ["consumer_spend", "payee_answer", "not_required", null]);
   // Another user cannot resolve the owner's rows.
   const stranger = await actor();
-  await refusedRpc(classify(stranger, id("r3"), "consumer_spend", { group: true, userId: owner.id }), "42501");
+  await refusedRpc(classify(stranger, id("r3"), "consumer_spend", { userId: owner.id }), "42501");
   assert.equal((await data(reviewPage(owner, connectionId, all))).unresolved_count, 1);
 });
 
@@ -243,79 +255,122 @@ test("bank-review: a pending charge keeps its review row when it posts, removals
   assert.equal(ms(await data(latestSync(owner))), secondSync.last_synced);
 });
 
-test("bank-review: transfer suggestions pair opposite-sign posted rows across the user's own accounts of one link, never across links or users", { timeout: 180_000 }, async () => {
+// ── The page "Payments to check" of the apps, with the requests they send ───
+
+const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+const rpc = (user, name, args) => data(user.client.rpc(name, args));
+const questionsOf = (user) => rpc(user, "get_bank_payment_questions_v1");
+const listed = (entries) => entries.map(({ raw_text: text, direction, payment_count: count, totals }) =>
+  [text, direction, count, ...totals.map(({ amount_cents: cents, currency }) => `${cents} ${currency}`)]);
+// What every total in the apps is made of.
+const counted = async (userId) => (await sqlJson(`select
+  coalesce(sum(amount_cents * analytics_spending_multiplier), 0)::int as spending,
+  coalesce(sum(amount_cents) filter (where analytics_counts_toward_income), 0)::int as income, count(*)::int as payments
+  from public.expenses where user_id = ${literal(userId)} and deleted_at is null and is_recurring is not true`))[0];
+
+test("integration: a connected bank sorts its payments, asks once per payee, and every answer can be taken back (\"sort-bank-payments\", \"save-expense\", \"update-expense\")", { timeout: 300_000 }, async () => {
   const [owner, stranger] = await Promise.all([actor(), actor()]);
-  await Promise.all([grantPlus(owner.id), grantPlus(stranger.id)]);
+  await grantPlus(owner.id);
+  // Written down before the bank was connected: an order with the shop's name, charged
+  // two days later, and a dinner in the user's own words.
+  const write = async (days, amount, description, category) => (await ok(owner, "save-expense", {
+    amount, category, description, currency: "USD", date: daysAgo(days), idempotencyKey: randomUUID(),
+  })).data.id;
+  const [bread, dinner] = [await write(12, 45, "Synthetic Bakery", "groceries"), await write(10, 52, "Dinner with friends", "dining")];
+  const kiosk = `${ai.marker()} ร้านสมชาย`;
+  ai.model.script(kiosk.split(" ")[0], { categorize: ({ description }) => description === kiosk ? "groceries" : undefined });
+
   const { item, chk, other: sav } = bankItem({ second: "savings" });
-  const otherIncome = { primary: "INCOME", detailed: "INCOME_OTHER_INCOME" };
+  const from = (id, amount, name, extra = unnamed, accountId = chk) => spend(id, accountId, amount, daysAgo(10), { ...extra, name });
+  const kind = (primary, detail) => ({ primary, detailed: `${primary}_${detail}` });
+  const cardPayment = kind("LOAN_PAYMENTS", "CREDIT_CARD_PAYMENT");
   item.page({ added: [
-    // A transfer Plaid itself labels (TRANSFER_OUT_*/TRANSFER_IN_*), and an unlabelled same-amount pair.
-    spend("t-out", chk, 300, day(10), transferOut), spend("t-in", sav, -300, day(11), transferIn),
-    spend("u-out", chk, 120, day(15), { primary: "GENERAL_SERVICES", detailed: "GENERAL_SERVICES_OTHER_GENERAL_SERVICES" }),
-    spend("u-in", sav, -120, day(16), otherIncome),
-    // Not transfers: same direction, too far apart, pending, different amount, same account.
-    spend("n-same-dir-a", chk, 45, day(10)), spend("n-same-dir-b", sav, 45, day(10)),
-    spend("n-far-out", chk, 70, day(1)), spend("n-far-in", sav, -70, day(9), otherIncome),
-    spend("n-pending-out", chk, 55, day(12), { pending: true }), spend("n-pending-in", sav, -55, day(12), otherIncome),
-    spend("n-amount-out", chk, 80, day(12)), spend("n-amount-in", sav, -80.01, day(12), otherIncome),
-    spend("n-same-acct-out", chk, 33, day(5)), spend("n-same-acct-in", chk, -33, day(5), otherIncome),
+    from("rent-1", 900, "Synthetic Landlord"), from("rent-2", 950, "Synthetic Landlord"),
+    from("club", 25, "نادي النور"), from("kiosk-1", 6, kiosk),
+    from("bread", 45, "SYNTHETIC BAKERY 0412", kind("FOOD_AND_DRINK", "GROCERIES")),
+    from("dinner", 52, "SQ *KIRO 88", kind("FOOD_AND_DRINK", "RESTAURANT")),
+    // The bank names one side of a transfer. Nobody of the user's has received the other one.
+    from("move-out", 300, "To savings", transferOut), from("move-in", -300, "From checking", unnamed, sav),
+    from("friend", 63, "Synthetic Friend", transferOut),
+    from("card-out", 120, "Card payment", cardPayment), from("fee", 4.5, "Monthly fee", kind("BANK_FEES", "OTHER_BANK_FEES")),
+    from("pay", -2000, "Synthetic payroll", kind("INCOME", "WAGES")),
   ] });
-  const connectionId = await connect(owner, item);
-  const banks = await accountIds(connectionId);
-  const both = [banks[chk], banks[sav]];
-  let rows = await plaidRows(owner.id);
-  const labelled = sortedIds([rows["t-out"].id, rows["t-in"].id]);
-  const unlabelled = sortedIds([rows["u-out"].id, rows["u-in"].id]);
-  const pairs = sortedIds([...labelled, ...unlabelled]);
+  const link = await ok(owner, "plaid-exchange-public-token", exchangeBody(item, await linkNonce(owner)));
+  assert(link.accounts.length === 2 && link.accounts.every(({ linkedWallet }) => linkedWallet?.id), "the wallets are there before the first sync");
+  await drainJobs(link.connectionId);
+  const sync = async (page) => {
+    item.page(page);
+    assert.equal((await syncSummary(link.connectionId)).status, "succeeded");
+  };
+  const row = async (txnId) => (await plaidRows(owner.id))[txnId];
 
-  assert.deepEqual(sortedIds(await data(transferSuggestions(owner, connectionId, both))), pairs);
-  // The sync flags only the unlabelled pair for review; Plaid's own transfer labels need none
-  // (trigger zy_apply_correlated_plaid_classification_v1 keeps the provider classification).
-  const flagged = Object.values(rows).filter(({ reason }) => reason === "possible_transfer_match").map(({ id }) => id);
-  assert.deepEqual(sortedIds(flagged), unlabelled);
-  assert.deepEqual([rows["t-out"].state, rows["t-in"].state], ["not_required", "not_required"]);
-  const review = await data(reviewPage(owner, connectionId, both));
-  assert.deepEqual(sortedIds(review.items.slice(0, 2).map(({ id }) => id)), unlabelled, "the flagged pair leads the review list");
-  assert.deepEqual(review.items.slice(0, 2).map(({ analytics_class: c, classification_review_reason: r }) => [c, r]),
-    [["unknown", "possible_transfer_match"], ["unknown", "possible_transfer_match"]]);
-  assert.equal(review.unresolved_count, 2);
-  // One side out of scope: nothing to pair.
-  assert.deepEqual(await data(transferSuggestions(owner, connectionId, [banks[chk]])), []);
-  assert.deepEqual(await data(transferSuggestions(owner, connectionId, [])), []);
+  // Everything counts before anybody has answered. The dinner is there twice until the user says.
+  const all = 90_000 + 95_000 + 2_500 + 600 + 4_500 + 2 * 5_200 + 450;
+  assert.deepEqual(await counted(owner.id), { spending: all, income: 200_000, payments: 13 });
+  assert.equal((await row("bread")).id, bread, "the bakery is one payment");
+  let page = await questionsOf(owner);
+  assert.deepEqual(listed(page.questions), [["Synthetic Landlord", "out", 2, "185000 USD"], ["نادي النور", "out", 1, "2500 USD"], [kiosk, "out", 1, "600 USD"]]);
+  assert.deepEqual(listed(page.transfers), [["Synthetic Friend", "out", 1, "6300 USD"]]);
+  assert.deepEqual(page.pairs.map(({ entry, payment, amount_cents: cents }) => [entry.expense_id, payment.expense_id, cents]),
+    [[dinner, (await row("dinner")).id, 5_200]]);
+  assert.deepEqual([page.question_count, page.transfer_count, page.has_unsorted], [3, 1, true]);
+  // The Mobile client sends the literal body "null" for a function without parameters.
+  const session = (await owner.client.auth.getSession()).data.session;
+  const raw = await fetch(new URL("/rest/v1/rpc/get_bank_payment_questions_v1", api), {
+    method: "POST", body: "null", headers: { apikey: anonKey, authorization: `Bearer ${session.access_token}`, "content-type": "application/json" },
+  });
+  assert.deepEqual([raw.status, await raw.json()], [200, page]);
 
-  // A matching row on the owner's other bank link is never paired with this link's rows.
-  const second = bankItem({ second: null });
-  second.item.page({ added: [spend("x-in", second.chk, -300, day(10), transferIn)] });
-  const secondConnection = await connect(owner, second.item);
-  const secondBanks = [(await accountIds(secondConnection))[second.chk]];
-  assert.deepEqual(await data(transferSuggestions(owner, secondConnection, secondBanks)), []);
-  assert.deepEqual(sortedIds(await data(transferSuggestions(owner, connectionId, both))), pairs);
-  await refusedRpc(transferSuggestions(owner, connectionId, [...both, ...secondBanks]), "42501");
+  // Nobody else reads or answers any of it.
+  assert.deepEqual(await questionsOf(stranger), { questions: [], pairs: [], transfers: [], question_count: 0, transfer_count: 0, has_unsorted: false });
+  await refusedRpc(client().rpc("get_bank_payment_questions_v1"));
+  const rent = (await row("rent-2")).id;
+  const bankDinner = (await row("dinner")).id;
+  await refusedRpc(classify(stranger, rent, "consumer_spend", { userId: owner.id }), "42501");
+  await refusedRpc(classify(stranger, rent, "consumer_spend"), "P0002");
+  await refusedRpc(stranger.client.rpc("join_bank_payment_v1", { p_expense_id: dinner, p_bank_expense_id: bankDinner }), "P0002");
+  await refusedRpc(stranger.client.rpc("separate_bank_payment_v1", { p_expense_id: bread }), "P0002");
+  for (const table of ["bank_payment_matches", "bank_payee_answers"]) await refusedRpc(owner.client.from(table).select("*"), "42501");
 
-  // Another user with a mirror-image pair gets only their own rows; the owner's list is unchanged.
-  const mirror = bankItem({ second: "savings" });
-  mirror.item.page({ added: [spend("s-out", mirror.chk, 300, day(10), transferOut), spend("s-in", mirror.other, -300, day(11), transferIn)] });
-  const strangerConnection = await connect(stranger, mirror.item);
-  const strangerBanks = Object.values(await accountIds(strangerConnection));
-  const strangerRows = await plaidRows(stranger.id);
-  assert.deepEqual(sortedIds(await data(transferSuggestions(stranger, strangerConnection, strangerBanks))),
-    sortedIds([strangerRows["s-out"].id, strangerRows["s-in"].id]));
-  assert.deepEqual(sortedIds(await data(transferSuggestions(owner, connectionId, both))), pairs);
-  await refusedRpc(transferSuggestions(stranger, connectionId, both, { userId: owner.id }), "42501");
-  await refusedRpc(transferSuggestions(stranger, connectionId, both), "P0002");
-  await refusedRpc(transferSuggestions(stranger, strangerConnection, both), "42501");
-  await refusedRpc(transferSuggestions(owner, connectionId, both, { householdId: await sharedSpace(stranger) }), "42501");
-  assert.deepEqual(await data(transferSuggestions(owner, connectionId, both, { householdId: await sharedSpace(owner) })), [],
-    "a Space the user belongs to holds none of these personal rows");
+  // One answer covers the payee's payments, now and later, and can be taken back.
+  assert.deepEqual(sortedIds((await data(classify(owner, rent, "consumer_spend"))).updated_ids), sortedIds([rent, (await row("rent-1")).id]));
+  await sync({ added: [from("rent-3", 975, "Synthetic Landlord")] });
+  assert.deepEqual([(await row("rent-3")).class, (await row("rent-3")).state], ["consumer_spend", "not_required"]);
+  assert.equal((await questionsOf(owner)).question_count, 2);
+  await data(classify(owner, rent, "provider"));
+  assert.deepEqual(listed((await questionsOf(owner)).questions)[0], ["Synthetic Landlord", "out", 3, "282500 USD"]);
+  await data(classify(owner, rent, "consumer_spend"));
 
-  // The user confirms the flagged pair one side at a time: suggested until both sides are the user's choice.
-  for (const [txnId, analyticsClass, expected] of [["u-out", "transfer_out", pairs], ["u-in", "transfer_in", labelled]]) {
-    assert.deepEqual((await data(classify(owner, rows[txnId].id, analyticsClass, { group: true }))).updated_ids, [rows[txnId].id]);
-    assert.deepEqual(sortedIds(await data(transferSuggestions(owner, connectionId, both))), expected, `after ${txnId}`);
-  }
-  rows = await plaidRows(owner.id);
-  assert.deepEqual([rows["u-out"].state, rows["u-in"].state], ["user_override", "user_override"]);
-  assert.equal((await data(reviewPage(owner, connectionId, both))).unresolved_count, 0);
+  // The same payment, or not: both answers and both ways back.
+  const pair = { p_expense_id: dinner, p_bank_expense_id: bankDinner };
+  const spending = async () => (await counted(owner.id)).spending;
+  await rpc(owner, "join_bank_payment_v1", pair);
+  assert.deepEqual([await spending(), (await questionsOf(owner)).pairs.length], [all + 97_500 - 5_200, 0]);
+  await rpc(owner, "separate_bank_payment_v1", { ...pair, p_ask_again: true });
+  assert.deepEqual([await spending(), (await questionsOf(owner)).pairs.length], [all + 97_500, 1]);
+  await rpc(owner, "separate_bank_payment_v1", pair);
+  await sync({ modified: [from("dinner", 52, "SQ *KIRO 88 TORONTO", kind("FOOD_AND_DRINK", "RESTAURANT"))] });
+  assert.deepEqual([await spending(), (await questionsOf(owner)).pairs.length], [all + 97_500, 0], "two payments stay two");
+
+  // AI names a payee the bank did not, once; the user names what is left.
+  assert.deepEqual(await ok(owner, "sort-bank-payments", {}), { success: true, sorted: 1, hasMore: false });
+  const asked = ai.requests.filter(({ kind: request, marker }) => request === "categorize" && kiosk.startsWith(marker)).length;
+  await sync({ added: [from("kiosk-2", 7, kiosk)] });
+  assert.deepEqual(await ok(owner, "sort-bank-payments", {}), { success: true, sorted: 0, hasMore: false });
+  assert.equal(ai.requests.filter(({ kind: request, marker }) => request === "categorize" && kiosk.startsWith(marker)).length, asked);
+  assert.deepEqual([(await row("kiosk-1")).class, (await row("kiosk-2")).class], ["consumer_spend", "consumer_spend"]);
+  const edited = await ok(owner, "update-expense", { expenseId: (await row("friend")).id, updates: { analytics_class: "consumer_spend" } });
+  assert.deepEqual([edited.data.analytics_class, edited.data.classification_source], ["consumer_spend", "user_override"]);
+  page = await questionsOf(owner);
+  assert.deepEqual([listed(page.questions), page.transfers, page.has_unsorted], [[["نادي النور", "out", 1, "2500 USD"]], [], false]);
+  assert.equal(await spending(), all + 97_500 + 700 + 6_300);
+
+  // The other side of the card payment comes with another bank, and none of it counts.
+  const second = bankItem({ second: "card" });
+  second.item.page({ added: [from("card-in", -120, "Thank you", cardPayment, second.other)] });
+  await connect(owner, second.item);
+  assert.deepEqual([(await row("card-out")).source, (await row("card-in")).source, (await row("move-in")).source], Array(3).fill("matched_transfer"));
+  assert.deepEqual(await counted(owner.id), { spending: all + 97_500 + 700 + 6_300, income: 200_000, payments: 16 });
 });
 
 test("bank-review: sync snapshots and the latest sync time cover only the caller's live links", { timeout: 180_000 }, async () => {

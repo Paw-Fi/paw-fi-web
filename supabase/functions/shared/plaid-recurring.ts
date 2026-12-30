@@ -68,6 +68,15 @@ interface RecurringRefreshResult {
   patternCount: number;
   providerAvailable: boolean;
   providerStreamCount: number;
+  /** Series whose payments could not be matched. */
+  problems: SyncProblem[];
+}
+
+/** What a sync could not do. The rest of it was stored. */
+export interface SyncProblem {
+  step: string;
+  code: string;
+  id: string | null;
 }
 
 export async function refreshPlaidRecurringTemplates(params: {
@@ -87,6 +96,7 @@ export async function refreshPlaidRecurringTemplates(params: {
       patternCount: 0,
       providerAvailable: false,
       providerStreamCount: 0,
+      problems: [],
     };
   }
 
@@ -163,6 +173,7 @@ export async function refreshPlaidRecurringTemplates(params: {
         patternCount: 0,
         providerAvailable: false,
         providerStreamCount: 0,
+        problems: [],
       };
     }
   }
@@ -234,8 +245,8 @@ export async function refreshPlaidRecurringTemplates(params: {
   });
   // Newly discovered streams link existing actuals; never create another expense.
   await params.onStage?.("reconcile_occurrences");
-  const { error: occurrenceError } = await params.supabase.rpc(
-    "reconcile_bank_recurring_occurrences_for_sync_v1",
+  const { data: problems, error: occurrenceError } = await params.supabase.rpc(
+    "reconcile_bank_series_v1",
     { p_user_id: params.userId, p_bank_account_ids: bankAccountIds },
   );
   if (occurrenceError) throw occurrenceError;
@@ -250,6 +261,7 @@ export async function refreshPlaidRecurringTemplates(params: {
     patternCount: fallbackCandidates.length,
     providerAvailable: providerResponseReceived,
     providerStreamCount,
+    problems: (problems || []) as SyncProblem[],
   };
 }
 
@@ -764,14 +776,21 @@ function isProjectionSafeAnalyticsClass(
   );
 }
 
+/** What two names of one payee have in common, in any script. */
 function normalizeMerchant(value?: string | null): string | null {
-  const normalized = (value || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]+/g, " ")
-    .replace(/\b\d{2,}\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return normalized.length >= 3 ? normalized : null;
+  // Series saved before have a key of Latin letters and keep it. Only a name
+  // that has none is compared as it is written.
+  for (const other of [/[^a-z0-9 ]+/g, /[^\p{L}\p{M}\p{N} ]+/gu]) {
+    const normalized = (value || "")
+      .toLowerCase()
+      .replace(other, " ")
+      .replace(/\b\d{2,}\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    // In bytes: one Chinese character says as much as a few letters.
+    if (new TextEncoder().encode(normalized).length >= 3) return normalized;
+  }
+  return null;
 }
 
 function largestAmountCluster(

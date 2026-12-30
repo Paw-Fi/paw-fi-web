@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { client } from "./actors.mjs";
+import { withOpenFixtureTransaction } from "./contention.mjs";
 import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 
@@ -15,8 +17,8 @@ import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 // Edge endpoints exercised (register in backend-inventory.mjs):
 // "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor",
 // "plaid-sync-transactions", "plaid-webhook", "plaid-item-control",
-// "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets", "update-expense", "delete-wallet",
-// "save-expense", "confirm-recurring-occurrence".
+// "plaid-user-offboarding-cleanup", "save-wallet", "update-wallet", "list-wallets", "update-expense", "delete-wallet",
+// "save-expense", "save-transactions-batch", "confirm-recurring-occurrence".
 
 const internal = () => ({ headers: { "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET } });
 let stub;
@@ -66,12 +68,13 @@ async function connect(user, item, space = {}) {
 
 // Runs the scheduler (bank-sync-processor) until this connection has no job it may claim now.
 async function drainJobs(connectionId) {
-  for (let round = 0; round < 8; round += 1) {
+  for (let round = 0; round < 60; round += 1) {
     const [{ queued }] = await sqlJson(`select count(*)::int as queued from public.bank_sync_jobs
       where bank_connection_id = ${literal(connectionId)}
         and (status = 'processing' or (status = 'pending' and (next_attempt_at is null or next_attempt_at <= now())))`);
     if (queued === 0) return;
     await ok(null, "bank-sync-processor", {}, internal());
+    await delay(200); // The first import can still be running since the exchange has started it.
   }
   assert.fail(`sync jobs for ${connectionId} did not drain`);
 }
@@ -132,8 +135,7 @@ test("integration: Plaid Link connects only entitled users and the initial impor
   const [firstNonce, secondNonce] = [await linkNonce(trial), await linkNonce(trial)];
   const kept = await ok(trial, "plaid-exchange-public-token", exchangeBody(first.item, firstNonce));
   await drainJobs(kept.connectionId);
-  assert.equal((await refused(trial, "plaid-create-link-token", { platform: "ios" }, 403)).error,
-    "Trial and free users can only keep one active bank connection. Reconnect the existing bank instead.");
+  assert.equal((await refused(trial, "plaid-create-link-token", { platform: "ios" }, 403)).errorCode, "plaid_connection_limit_reached");
   await refused(trial, "plaid-exchange-public-token", exchangeBody(second.item, secondNonce), 403);
   assert.equal(second.item.calls("/item/remove").length, 1, "the refused Item is removed at Plaid");
   assert.equal(first.item.calls("/item/remove").length, 0);
@@ -153,9 +155,11 @@ test("integration: Plaid Link connects only entitled users and the initial impor
   const idleScheduler = await claimable() === 0;
   const linked = await ok(owner, "plaid-exchange-public-token", exchangeBody(item, await linkNonce(owner)));
   if (idleScheduler) {
-    // The exchange kicks bank-sync-processor itself (through the JWT-verifying
-    // local gateway), so the initial import is done when it returns.
-    assert.deepEqual((await jobs(linked.connectionId)).map(({ status }) => status), ["completed"]);
+    // The exchange answers at once and starts bank-sync-processor itself (through
+    // the JWT-verifying local gateway), so the import needs no scheduler.
+    const states = async () => (await jobs(linked.connectionId)).map(({ status }) => status);
+    for (let wait = 0; wait < 100 && (await states()).some((status) => status !== "completed"); wait += 1) await delay(200);
+    assert.deepEqual(await states(), ["completed"]);
   }
   await drainJobs(linked.connectionId);
   assert.equal(linked.accounts.length, 2);
@@ -174,16 +178,22 @@ test("integration: Plaid Link connects only entitled users and the initial impor
   assert.deepEqual(accounts.map(({ provider_account_id: id, currency, type, status, current_cents: cents }) =>
     [id, currency, type, status, cents]), [[card, "USD", "credit", "active", 32010], [chk, "USD", "depository", "active", 150025]]);
   const [cardAccount, chkAccount] = accounts.map(({ id }) => id);
+  // Every account has its wallet when the connection answers, the everyday one as the default.
+  const walletOf = Object.fromEntries(linked.accounts.map(({ id, linkedWallet }) => [id, linkedWallet?.id]));
+  assert.deepEqual((await ok(owner, "list-wallets", { currency: "USD" })).data.map((wallet) =>
+    [wallet.id, wallet.name, wallet.is_default]).sort(), [
+    [walletOf[chkAccount], "Synthetic checking", true], [walletOf[cardAccount], "Synthetic card", false],
+  ].sort());
 
   const rows = byTxn(await plaidRows(owner.id));
   assert.deepEqual(Object.keys(rows).sort(), ["a1", "a2", "a3", "a4", "a5"]);
   assert.deepEqual(Object.values(rows).map(({ txn: id, cents, currency, type, pending, final, deleted, account_id: wallet, bank_account_id: bank }) =>
     [id, cents, currency, type, pending, final, deleted, wallet, bank]), [
-    ["a1", 2500, "USD", "expense", false, true, false, null, chkAccount],
-    ["a2", 4050, "USD", "expense", false, true, false, null, cardAccount],
-    ["a3", 1234, "USD", "expense", true, false, false, null, chkAccount],
-    ["a4", 200000, "USD", "income", false, true, false, null, chkAccount],
-    ["a5", 999, "USD", "expense", false, true, false, null, cardAccount],
+    ["a1", 2500, "USD", "expense", false, true, false, walletOf[chkAccount], chkAccount],
+    ["a2", 4050, "USD", "expense", false, true, false, walletOf[cardAccount], cardAccount],
+    ["a3", 1234, "USD", "expense", true, false, false, walletOf[chkAccount], chkAccount],
+    ["a4", 200000, "USD", "income", false, true, false, walletOf[chkAccount], chkAccount],
+    ["a5", 999, "USD", "expense", false, true, false, walletOf[cardAccount], cardAccount],
   ]);
   assert.equal(rows.a3.multiplier, 0, "a pending charge never counts as spending");
   assert.deepEqual(syncCursors(item), [item.cursorAt(0), item.cursorAt(1), item.cursorAt(2)], "each page fetched once");
@@ -522,13 +532,15 @@ test("regression: a bank-linked wallet follows the provider balance, Pockets cou
   const category = byTxn(await plaidRows(owner.id)).k1.category;
   assert.equal(byTxn(await plaidRows(owner.id)).k3.category, category);
 
-  // Linking a wallet to the checking account binds its existing rows; the card's rows stay unassigned.
+  // Each account's rows are in the wallet the connection made for it. An older
+  // app that still asks for a wallet of its own gets that one.
   await ok(owner, "save-wallet", { name: "Synthetic cash", currency: "USD", openingBalanceCents: 0, isDefault: true });
   const wallet = (await ok(owner, "save-wallet", {
     name: "Synthetic checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: chkAccount,
   })).data;
+  const [cardWallet] = await sqlJson(`select id from public.accounts where linked_bank_account_id = ${literal(cardAccount)}`);
   let rows = byTxn(await plaidRows(owner.id));
-  assert.deepEqual(["k1", "k2", "k3", "k4"].map((id) => rows[id].account_id), [wallet.id, wallet.id, null, wallet.id]);
+  assert.deepEqual(["k1", "k2", "k3", "k4"].map((id) => rows[id].account_id), [wallet.id, wallet.id, cardWallet.id, wallet.id]);
   assert.deepEqual(await walletBalance(owner, wallet.id), [150_025, true]);
 
   const plan = unwrap(await owner.client.rpc("save_pockets_month_v1", {
@@ -581,7 +593,7 @@ test("regression: a bank-linked wallet follows the provider balance, Pockets cou
   assert.equal((await connectionRow(connectionId)).status, "active");
 });
 
-test("regression: \"No wallet\" on bank rows and generated series survives the next sync, whether or not the import knew the wallet", { timeout: 300_000 }, async () => {
+test("regression: \"No wallet\" on bank rows and generated series survives the next sync", { timeout: 300_000 }, async () => {
   const owner = await actor();
   await grantPlus(owner.id);
   const { item, chk } = bankItem();
@@ -595,7 +607,6 @@ test("regression: \"No wallet\" on bank rows and generated series survives the n
     const rows = byTxn(await plaidRows(owner.id));
     return ids.map((id) => rows[id].account_id);
   };
-  // w1 to w3 and w6 were imported before the wallet was linked, w4 and w5 after.
   item.page({ added: ["w4", "w5"].map((id) => spend(id, chk, 20, day(4), groceries)) });
   assert.equal((await syncSummary(connectionId)).status, "succeeded");
   assert.deepEqual(await wallets("w1", "w2", "w3", "w4", "w5"), Array(5).fill(linked));
@@ -745,20 +756,26 @@ test("regression: a bank row moved to a Space before its account had a wallet is
   const page = (kind, amount) => item.page({ [kind]: ids.map((id) => spend(id, chk, amount, day(3), groceries)) });
   page("added", 20);
   const { connectionId } = await connect(owner, item);
+  // Up to 6.0.5 an account had no wallet when the user left before its review page made one.
+  const [{ id: linkedBankAccountId }] = await bankAccounts(connectionId);
+  await sql(`update public.expenses set account_id = null where user_id = ${literal(owner.id)};
+    delete from public.accounts where linked_bank_account_id = ${literal(linkedBankAccountId)};`);
   const before = byTxn(await plaidRows(owner.id));
   await ok(owner, "update-expense", { expenseId: before.l1.id, updates: { household_id: own } });
   await ok(owner, "update-expense", { expenseId: before.l2.id, updates: { household_id: shared } });
-  // A split row keeps the amount its shares add up to.
-  const expected = (wallet, amount) => [[own, null, amount], [shared, null, 2000], [null, wallet, amount]];
+  const expected = (wallet, amount) => [[own, null, amount], [shared, null, amount], [null, wallet, amount]];
+  const shares = async () => (await sqlJson(`select line.amount_cents::int as cents from public.expense_split_lines line
+    join public.expenses e on e.split_group_id = line.split_group_id where e.id = ${literal(before.l2.id)}`)).map(({ cents }) => cents);
   assert.deepEqual(await scopes(owner, ...ids), expected(null, 2000));
-  const [{ id: linkedBankAccountId }] = await bankAccounts(connectionId);
-  const linked = (await ok(owner, "save-wallet", {
-    name: "Synthetic checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId,
-  })).data.id;
+  assert.deepEqual(await shares(), [1000, 1000]);
+  // The next sync makes the wallet.
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  const [{ id: linked }] = await sqlJson(`select id from public.accounts where linked_bank_account_id = ${literal(linkedBankAccountId)}`);
   assert.deepEqual(await scopes(owner, ...ids), expected(linked, 2000));
   page("modified", 30);
   assert.equal((await syncSummary(connectionId)).status, "succeeded");
   assert.deepEqual(await scopes(owner, ...ids), expected(linked, 3000));
+  assert.deepEqual(await shares(), [1500, 1500], "nothing is settled yet, so the shares follow the bank's amount");
 });
 
 const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
@@ -995,7 +1012,7 @@ test("regression: a removed bank payment frees its recurring slot; a replacement
     and is_recurring is not true and deleted_at is null order by 1`)).map(({ cents }) => cents), [700, 4100], "nothing is counted twice");
 });
 
-test("regression: a stranger's row cannot stop the bank sync of the series it names; a connection an older such row stopped recovers by itself once the row is unlinked (\"bank-sync-processor\")", { timeout: 300_000 }, async () => {
+test("regression: a stranger's row cannot stop the bank sync of the series it names; beside an older such row every payment arrives, and the bill is paid by itself once the row is unlinked (\"bank-sync-processor\")", { timeout: 300_000 }, async () => {
   const stranger = await actor();
   // A connected bank whose next sync pays a tracked series and brings one more payment.
   const setup = async () => {
@@ -1031,7 +1048,7 @@ test("regression: a stranger's row cannot stop the bank sync of the series it na
   await syncNow(guarded.connectionId);
   assert.deepEqual({ attack: attack.error?.code ?? "accepted", ...await state(guarded) }, { attack: "42501", ...synced });
 
-  // Such a row stored before the guard existed: the sync imports nothing.
+  // Such a row stored before the guard existed: only the bill waits.
   const stopped = await setup();
   const id = randomUUID();
   await sql(`begin; set local session_replication_role = replica;
@@ -1039,15 +1056,14 @@ test("regression: a stranger's row cannot stop the bank sync of the series it na
       parent_recurring_id, scheduled_occurrence_date)
     values (${literal(id)}, ${literal(stranger.id)}, ${literal(day(5))}, 1, 'USD', 'groceries', 'expense', false,
       ${literal(stopped.series.id)}, ${literal(day(5))}); commit;`);
-  const broken = { status: "error", health: "unhealthy", error: "23505", rows: ["rent-1"], slot: null };
   for (const attempt of ["first", "second"]) {
     await syncNow(stopped.connectionId);
-    assert.deepEqual(await state(stopped), broken, `${attempt} sync`);
+    assert.deepEqual(await state(stopped), { ...synced, slot: null }, `${attempt} sync`);
   }
-  // Unlinked by an operator; the scheduler's daily recovery then syncs it with no other help.
+  // Unlinked by an operator; the scheduler's daily sync then pays the bill with no other help.
   await sql(`update public.expenses set parent_recurring_id = null, scheduled_occurrence_date = null where id = ${literal(id)}`);
   await sql(`update public.bank_connections set last_successful_sync_at = now() - interval '25 hours' where id = ${literal(stopped.connectionId)}`);
-  for (let round = 0; round < 6 && (await state(stopped)).status === "error"; round += 1) {
+  for (let round = 0; round < 6 && (await state(stopped)).slot === null; round += 1) {
     await ok(null, "bank-sync-processor", {}, internal());
   }
   assert.deepEqual(await state(stopped), synced);
@@ -1069,14 +1085,11 @@ test("regression: a disconnected bank keeps its wallet's balance; reconnecting i
     spend("n4", first.chk, 7, day(19), groceries),
     spend("n5", first.chk, 12, day(20), { ...groceries, pending: true }),
   ] });
-  const { connectionId } = await connect(owner, first.item);
-  const [bank] = await bankAccounts(connectionId);
-  const wallet = (await ok(owner, "save-wallet", {
-    name: "My checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: bank.id,
-  })).data;
+  const { connectionId, accounts: [{ linkedWallet: wallet }] } = await connect(owner, first.item);
   assert.deepEqual(await walletBalance(owner, wallet.id), [250_000, true]);
   const before = byTxn(await plaidRows(owner.id));
-  // The user's own changes: a deleted row and a corrected amount.
+  // The user's own changes: the wallet's name, a deleted row and a corrected amount.
+  await ok(owner, "update-wallet", { accountId: wallet.id, name: "My checking" });
   await ok(owner, "delete-expense", { expenseId: before.n2.id });
   await ok(owner, "update-expense", { expenseId: before.n3.id, updates: { amount_cents: 650 } });
   const counted = async () => (await plaidRows(owner.id)).map(({ txn, pending, final, multiplier }) => [txn, pending, final, multiplier]);
@@ -1137,7 +1150,7 @@ test("regression: a disconnected bank keeps its wallet's balance; reconnecting i
   const other = link(50, { mask: "9999" });
   other.item.page({ added: [spend("r1", other.chk, 100, day(1), groceries)] });
   const separate = await connect(owner, other.item);
-  assert.equal(separate.accounts[0].linkedWallet, null);
+  assert(separate.accounts[0].linkedWallet?.id && separate.accounts[0].linkedWallet.id !== wallet.id, "it gets its own");
   assert(visibleTxns(await plaidRows(owner.id)).includes("r1"));
 });
 
@@ -1203,4 +1216,105 @@ test("regression: an overpaid credit card is money in the user's favour, also af
   assert.deepEqual(await walletBalance(owner, wallet.id), [5_000, true]);
   await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
   assert.deepEqual(await walletBalance(owner, wallet.id), [5_000, false]);
+});
+
+// ── One payment, saved here and sent by the bank, at the same moment ────────
+
+const deadlocks = async () => (await sqlJson("select deadlocks::int as count from pg_stat_database where datname = current_database()"))[0].count;
+// Every live payment of the user with whether it is an entry of theirs, a bank payment, or both.
+const kindsOf = async (userId) => (await sqlJson(`select e.provider is null as is_own, exists (
+    select 1 from public.bank_payment_matches held where held.expense_id = e.id and held.separated_at is null
+  ) as is_both, count(*)::int as count, sum(e.amount_cents)::int as cents
+  from public.expenses e where e.user_id = ${literal(userId)} and e.deleted_at is null and e.is_recurring is not true
+  group by 1, 2 order by 1, 2`)).map(({ is_own: own, is_both: both, count, cents }) => [both ? "both" : own ? "own" : "bank", count, cents]);
+const sum = (values) => values.reduce((total, value) => total + value, 0);
+
+test("regression: an import (\"save-transactions-batch\") and entries saved beside it are one with the bank's payments, also when somebody else is at them", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk } = bankItem();
+  const paid = (first, count) => Array.from({ length: count }, (_, index) => ({ id: `i${first + index}`, amount: first + index, date: daysAgo(60 + first + index) }));
+  const [imported, typed, late] = [paid(10, 40), paid(60, 6), paid(80, 4)];
+  item.page({ added: [...imported, ...typed].map(({ id, amount, date }) => spend(id, chk, amount, date, groceries)) });
+  const { connectionId } = await connect(owner, item);
+  const batch = (payments) => ok(owner, "save-transactions-batch", { transactions: payments.map(({ amount, date }) => ({
+    type: "expense", amount, currency: "USD", date, category: "groceries", merchant: "Synthetic Market", description: "Synthetic Market",
+  })) });
+  const type = ({ amount, date }) => ok(owner, "save-expense", {
+    amount, category: "groceries", description: "Synthetic Market", currency: "USD", date, idempotencyKey: randomUUID(),
+  });
+
+  // The import saves eight rows at a time, each in a transaction of its own, while entries are typed in.
+  const before = await deadlocks();
+  const [reply] = await Promise.all([batch(imported), ...typed.map(type)]);
+  assert.equal(reply.results.filter(({ success }) => success).length, imported.length);
+  const cents = (payments) => sum(payments.map(({ amount }) => amount * 100));
+  const settled = async (label, payments) => {
+    // What several looked for at once can be left to the next sync, wherever it is in the history.
+    assert.equal((await syncSummary(connectionId)).status, "succeeded");
+    assert.deepEqual(await kindsOf(owner.id), [["both", payments.length, cents(payments)]], label);
+  };
+  const known = [...imported, ...typed];
+  assert.equal((await kindsOf(owner.id)).find(([kind]) => kind === "both")[1] >= imported.length, true, "the import finds its own at once");
+  await settled("everything saved at once", known);
+
+  // Somebody else is at the user's payments for longer than an import waits. Saving goes on all the same.
+  item.page({ added: late.map(({ id, amount, date }) => spend(id, chk, amount, date, groceries)) });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  const hold = `select :'fixture_id' from pg_advisory_xact_lock(hashtextextended('bank_payments:' || :'fixture_id', 0));`;
+  await withOpenFixtureTransaction(hold, owner.id, async (finish) => {
+    await type(late[0]);
+    await batch(late.slice(1));
+    assert.deepEqual(await kindsOf(owner.id), [["bank", late.length, cents(late)], ["both", known.length, cents(known)], ["own", late.length, cents(late)]]);
+    await finish("commit");
+  });
+  await settled("saved while a sync was at it", [...known, ...late]);
+  assert.equal(await deadlocks(), before, "nobody waits for each other in a circle");
+});
+
+test("regression: what the user saves, edits and answers during a sync stands, and nothing is missing or there twice", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk } = bankItem();
+  const unnamed = { primary: "OTHER", detailed: "OTHER_OTHER", confidence: "LOW", name: "Synthetic Landlord" };
+  const old = Array.from({ length: 120 }, (_, index) => ({ id: `o${index}`, amount: 5 + index, date: daysAgo(20 + index) }));
+  const rent = Array.from({ length: 6 }, (_, index) => ({ id: `r${index}`, amount: 800 + index, date: daysAgo(20 + 30 * index) }));
+  const fresh = Array.from({ length: 80 }, (_, index) => ({ id: `n${index}`, amount: 300 + index, date: daysAgo(3 + index % 10) }));
+  const say = (payments, extra, more = 0) => payments.map(({ id, amount, date }) => spend(id, chk, amount + more, date, extra));
+  item.page({ added: [...say(old, groceries), ...say(rent, unnamed)] });
+  const { connectionId } = await connect(owner, item);
+  const rows = byTxn(await plaidRows(owner.id));
+
+  // The bank corrects every old payment and sends eighty new ones, while the user is at both.
+  item.page({ added: say(fresh, groceries), modified: [...say(old, groceries, 0.5), ...say(rent, unnamed, 1)] });
+  const before = await deadlocks();
+  const edits = old.slice(0, 12);
+  const [reply, ...answers] = await Promise.all([
+    syncNow(connectionId),
+    ...edits.map(({ id }) => call(owner, "update-expense", { expenseId: rows[id].id, updates: { category: "entertainment", merchant: `Mine ${id}` } })),
+    ...fresh.slice(0, 12).map(({ amount, date }) => call(owner, "save-expense", {
+      amount, category: "gifts", description: "Synthetic Market", currency: "USD", date, idempotencyKey: randomUUID(),
+    })),
+    owner.client.rpc("set_transaction_analytics_override_group_v1", {
+      p_user_id: owner.id, p_expense_id: rows.r0.id, p_analytics_class: "consumer_spend",
+    }),
+  ]);
+  assert.equal(reply.status, 200, reply.text);
+  for (const answer of answers) assert.equal(answer.status, 200, JSON.stringify(answer.error ?? answer.text));
+  // The bank's own call, repeated by the scheduler when something was in its way.
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+
+  assert.equal(await deadlocks(), before, "nobody waits for each other in a circle");
+  const cents = (payments, more) => sum(payments.map(({ amount }) => Math.round((amount + more) * 100)));
+  const total = cents(old, 0.5) + cents(rent, 1) + cents(fresh, 0);
+  const kinds = await kindsOf(owner.id);
+  assert.deepEqual([kinds.map(([kind, count]) => [kind, count]), sum(kinds.map(([, , value]) => value))],
+    [[["bank", old.length + rent.length + fresh.length - 12], ["both", 12]], total]);
+  const after = byTxn((await plaidRows(owner.id)).filter(({ deleted }) => !deleted));
+  assert.deepEqual(edits.map(({ id }) => [after[id].category, after[id].merchant, after[id].cents]),
+    edits.map(({ id, amount }) => ["entertainment", `Mine ${id}`, amount * 100 + 50]), "the user's words, the bank's amount");
+  assert.deepEqual(fresh.slice(0, 12).map(({ id }) => after[id].category), Array(12).fill("gifts"));
+  assert.deepEqual(await sqlJson(`select analytics_class as class, classification_source as source, count(*)::int as count from public.expenses
+    where user_id = ${literal(owner.id)} and raw_text = 'Synthetic Landlord' and is_recurring is not true group by 1, 2 order by 3`),
+  [{ class: "consumer_spend", source: "payee_answer", count: rent.length }]);
 });

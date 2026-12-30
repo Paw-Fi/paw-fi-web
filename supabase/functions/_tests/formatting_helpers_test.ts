@@ -4,9 +4,55 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 import {
+  buildCategoryChart,
   buildCategoryGuide,
   formatAmount,
+  normalizeExpensesForTool,
 } from "../shared/formatting-helpers.ts";
+
+Deno.test(
+  "formatting helpers: the chart of a list shows its spending and nothing else",
+  () => {
+    const row = (
+      category: string,
+      amount_cents: number,
+      spending_multiplier: number,
+      currency = "EUR",
+    ) => ({ category, amount_cents, spending_multiplier, currency });
+    const chart = (...rows: ReturnType<typeof row>[]) => {
+      const url = buildCategoryChart(normalizeExpensesForTool(rows, "EUR"));
+      if (!url) return undefined;
+      const { data } = JSON.parse(new URL(url).searchParams.get("c")!);
+      return data.labels.map((
+        label: string,
+        index: number,
+      ) => [label, data.datasets[0].data[index]]);
+    };
+    const groceries = row("groceries", 5_000, 1);
+
+    assertEquals(
+      chart(
+        groceries,
+        row("groceries", 2_000, -1),
+        row("家賃", 90_000, 1),
+        row("transfers", 70_000, 0),
+        row("salary", 300_000, 0),
+        // More came back than was spent.
+        row("shopping", 1_000, -1),
+        // Not spending, so its currency does not matter.
+        row("transfers", 5_000, 0, "USD"),
+      ),
+      [["groceries", 30], ["家賃", 900]],
+    );
+    // Euros and yen have no sum.
+    assertEquals(
+      chart(groceries, row("groceries", 1_000, 1, "JPY")),
+      undefined,
+    );
+    assertEquals(chart(row("transfers", 70_000, 0)), undefined);
+    assertEquals(chart(), undefined);
+  },
+);
 
 Deno.test(
   "formatting helpers: buildCategoryGuide preserves custom category label",

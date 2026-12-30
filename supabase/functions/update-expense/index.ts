@@ -46,8 +46,10 @@ import {
   recordServerErrorUser,
   withServerErrorReporting,
 } from "./server-error-reporting.ts";
-import { computeBankExpenseUserOverrides } from "../shared/bank-expense-projection.ts";
-import { classifyUserCategoryOverride } from "../shared/plaid-transaction-classification.ts";
+import {
+  computeBankExpenseUserOverrides,
+  settleEditedPayments,
+} from "../shared/bank-expense-projection.ts";
 import {
   getAllCategories,
   normalizeCategoryForStorage,
@@ -216,6 +218,8 @@ interface UpdateExpenseRequest {
     accountId?: string | null;
     payer_user_id?: string;
     payerUserId?: string;
+    /** What a payment counts as; null leaves that to the bank again. */
+    analytics_class?: string | null;
   };
   householdId?: string;
   customSplits?: CustomSplitsPayload;
@@ -289,6 +293,20 @@ function errorResponse(
 // Allowed categories (must match frontend categories)
 // Using getAllCategories() for consistency with other functions
 const ALLOWED_CATEGORIES = getAllCategories();
+
+// What the user can say a payment counts as. "unknown" leaves it out.
+const ANALYTICS_CLASSES = new Set([
+  "consumer_spend",
+  "income",
+  "transfer_in",
+  "transfer_out",
+  "debt_payment",
+  "loan_disbursement",
+  "refund_or_reversal",
+  "bank_fee",
+  "cash_movement",
+  "unknown",
+]);
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -509,6 +527,7 @@ Deno.serve(
         "householdId",
         "account_id",
         "accountId",
+        "analytics_class",
       ]);
       for (const key of Object.keys(updates)) {
         if (!allowedUpdateKeys.has(key)) {
@@ -520,6 +539,12 @@ Deno.serve(
       }
 
       // Validate individual fields if provided
+      if (
+        updates.analytics_class != null &&
+        !ANALYTICS_CLASSES.has(updates.analytics_class)
+      ) {
+        return errorResponse("Invalid analytics_class", "VALIDATION_ERROR");
+      }
       if (updates.amount_cents !== undefined) {
         if (
           typeof updates.amount_cents !== "number" ||
@@ -886,7 +911,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, category_icon_key, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope, sync_revision",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, category_icon_key, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, privacy_scope, sync_revision",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)
@@ -2412,7 +2437,6 @@ Deno.serve(
       const updatePayload: Record<string, unknown> = {
         updated_at: new Date().toISOString(),
       };
-      let explicitAnalyticsOverride: Record<string, unknown> | null = null;
       const allowedExpenseColumns = [
         "amount_cents",
         "category",
@@ -2485,6 +2509,8 @@ Deno.serve(
           household_id: targetHouseholdId ?? null,
         };
 
+        // A changed category also says what the payment is, a purchase or a
+        // transfer: the database decides that from these overrides.
         updatePayload["user_overrides"] = computeBankExpenseUserOverrides({
           providerFields: providerFields as Record<string, unknown>,
           visibleExpense,
@@ -2502,20 +2528,6 @@ Deno.serve(
             updatePayload["user_overrides"] as Record<string, unknown>
           ).account_id = null;
         }
-
-        if (Object.prototype.hasOwnProperty.call(updates, "category")) {
-          explicitAnalyticsOverride = {
-            analytics_class: classifyUserCategoryOverride(
-              String(updates.category ?? ""),
-              String(expenseRecord["type"] ?? "expense"),
-              expenseRecord["analytics_class"] as string | null | undefined,
-            ),
-            classification_source: "user_override",
-          };
-          if (!splitRpcOwnsStructuralFields) {
-            Object.assign(updatePayload, explicitAnalyticsOverride);
-          }
-        }
       } else if (
         (targetAccountIdForAtomicWrite ?? null) !==
           (expenseRecord["account_id"] ?? null) &&
@@ -2528,6 +2540,23 @@ Deno.serve(
           ...storedOverrides,
           account_id: targetAccountIdForAtomicWrite ?? null,
         };
+      }
+
+      // The user's answer to what this payment counts as. The database fits it
+      // to the way the money went. A split write takes a fixed list of columns,
+      // so there it follows on its own.
+      const classChange = updates.analytics_class === undefined
+        ? null
+        : updates.analytics_class === null
+        ? { classification_source: isProviderManagedExpense ? "bank" : "manual" }
+        : {
+          analytics_class: updates.analytics_class,
+          classification_source: "user_override",
+          // Tells the same answer given again from one that is only still there.
+          classification_reviewed_at: new Date().toISOString(),
+        };
+      if (classChange && !splitRpcOwnsStructuralFields) {
+        Object.assign(updatePayload, classChange);
       }
 
       let categoryIconKey = updates.category_icon_key;
@@ -2718,17 +2747,14 @@ Deno.serve(
         updatedExpense = data;
       }
 
-      if (splitRpcOwnsStructuralFields && explicitAnalyticsOverride) {
-        const { error: analyticsOverrideError } = await supabase
+      if (classChange && splitRpcOwnsStructuralFields) {
+        const { error: classError } = await supabase
           .from("expenses")
-          .update(explicitAnalyticsOverride)
+          .update(classChange)
           .eq("id", normalizedExpenseId)
           .is("deleted_at", null);
-        if (analyticsOverrideError) {
-          console.error(
-            "[update-expense] Failed to apply analytics override:",
-            analyticsOverrideError,
-          );
+        if (classError) {
+          console.error("[update-expense] Class update error:", classError);
           return errorResponse(
             "Failed to update transaction classification",
             "SERVER_ERROR",
@@ -2736,8 +2762,18 @@ Deno.serve(
           );
         }
       }
+      const mayBeTransfer = isProviderManagedExpense &&
+        (classChange !== null || updates.category !== undefined);
+      if (mayBeTransfer) {
+        await settleEditedPayments({
+          supabase,
+          expenseIds: [normalizedExpenseId],
+          functionName: "update-expense",
+          userId,
+        });
+      }
 
-      if (splitRpcOwnsStructuralFields) {
+      if (splitRpcOwnsStructuralFields || mayBeTransfer) {
         const { data: refreshedExpense, error: refreshExpenseError } =
           await supabase
             .from("expenses")
@@ -2747,7 +2783,7 @@ Deno.serve(
             .single();
         if (refreshExpenseError || !refreshedExpense) {
           console.error(
-            "[update-expense] Failed to reload expense after atomic split write:",
+            "[update-expense] Failed to reload expense after the write:",
             refreshExpenseError,
           );
           return errorResponse(
