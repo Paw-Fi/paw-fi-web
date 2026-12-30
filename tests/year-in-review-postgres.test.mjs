@@ -954,7 +954,7 @@ test("the worker sends localized emails with figures of the review, and asks for
   assert.equal(mail.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
   assert(mail.text.includes("https://dashboard.moneko.io/year-in-review/2026?from=email&lang=de"));
   assert(mail.text.includes(`https://moneko.io/unsubscribe?token=${claim.unsubscribe_token}`));
-  assert(mail.html.includes(`cid:${mail.attachments[0].content_id}`), "the picture is in the email itself");
+  assert.equal(mail.attachments, undefined, "the picture is loaded from the web");
 
   // Whoever opens the review finds these figures there.
   sessions.german = german;

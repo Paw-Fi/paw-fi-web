@@ -4,7 +4,6 @@
 // a locked phone shows.
 import { createEmailTranslator, type EmailContent } from "../automated-email-localization.ts";
 import { escapeHtml } from "../email-utils.ts";
-import { EMAIL_PICTURE } from "./email-picture.ts";
 import { shareOut, sum } from "./maths.ts";
 import { type Figure, receiptOf } from "./receipt.ts";
 import type { YearReport } from "./report.ts";
@@ -47,16 +46,17 @@ const PAPER_EDGE = `<div style="height:7px;overflow:hidden;text-align:justify;${
 }</div>`;
 
 /**
- * The picture travels with the email. Many mail apps do not load pictures from
- * the web until they are asked to. It ends exactly on the edge of the receipt.
- * It moves, except in Outlook on Windows, which shows its first moment.
+ * Moneko and the confetti, a GIF that ends exactly on the edge of the receipt.
+ * Outlook on Windows shows only its first moment. Emails that were sent need the
+ * file too: a new version gets a new name, and this one stays where it is.
  */
-export const YEAR_REVIEW_PICTURE = {
-  filename: "moneko.gif",
-  content: EMAIL_PICTURE,
-  content_type: "image/gif",
-  content_id: "moneko-year",
-};
+export const YEAR_REVIEW_PICTURE =
+  "https://firebasestorage.googleapis.com/v0/b/paw-fi-3c4f7.firebasestorage.app/o/email_template_photos%2Fyearly-report-moneko.gif?alt=media&token=9b4ed39a-d843-411c-9a3d-59080295d07e";
+/**
+ * Kept free until the picture is loaded, and for its link where pictures are
+ * blocked. A height on the picture would be exact, but Yahoo distorts it then.
+ */
+const PICTURE_ROOM = "100px";
 
 interface YearReviewEmailInput {
   report: YearReport;
@@ -135,11 +135,11 @@ ${forOutlook(`<table ${TABLE} width="440"><tr><td>`)}
 <h1 style="margin:0;text-align:center;word-break:keep-all;${
       style.text(30, 1.12)
     }font-weight:800;color:#FFFFFF;">${escapeHtml(title).replace(String(year), yellowYear)}</h1>
-<a href="${href}" style="display:block;color:#FFFFFF;"><img src="cid:${YEAR_REVIEW_PICTURE.content_id}" width="392" alt="${
+<a href="${href}" style="display:block;min-height:${PICTURE_ROOM};color:#FFFFFF;"><img src="${
+      escapeHtml(YEAR_REVIEW_PICTURE)
+    }" width="392" alt="${
       escapeHtml(button)
-    }" style="display:block;width:100%;height:auto;border:0;text-align:center;${
-      style.text(15, 1.6)
-    }"></a>
+    }" style="display:block;width:100%;height:auto;border:0;text-align:center;font-family:${FONT};font-size:15px;line-height:${PICTURE_ROOM};"></a>
 <table ${TABLE} width="100%"><tr><td class="paper" bgcolor="${PAPER}" style="background-color:${PAPER};padding:20px 16px 12px;">${
       [figure && figureHtml(figure, style), openLinesHtml(open, href, style)]
         .filter(Boolean)
