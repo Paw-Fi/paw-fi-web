@@ -144,14 +144,20 @@ begin
   -- the bank's words (the rule of 20261226010100, which had no words). The same
   -- day and amount alone never make a copy.
   with payments as materialized (
-    select e.id, e.created_at, e.household_id, e.deleted_at is null as is_there,
+    select e.id, e.created_at, e.deleted_at is null as is_there,
       e.provider_fields ->> 'bank_account_id' as link,
+      -- Where the bank had sent it. The user can have moved it since.
+      e.provider_fields ->> 'household_id' as space,
       public.bank_payment_day_v1(e) as day,
       e.provider_fields #> '{raw_provider_payload,amount}' as amount,
       e.provider_fields ->> 'currency' as currency,
       lower(trim(e.provider_fields ->> 'raw_text')) as words,
       e.provider_fields #> '{raw_provider_payload,pending}' is not distinct from 'true'::jsonb as was_pending,
-      e.classification_source = 'user_override' or e.user_overrides ? 'analytics_class' as is_answered,
+      -- Left out is no answer here: that is what an earlier run says of a copy.
+      coalesce(
+        e.user_overrides ->> 'analytics_class',
+        case when e.classification_source = 'user_override' then e.analytics_class end, 'unknown'
+      ) <> 'unknown' as is_answered,
       e.bank_account_id is not null as is_connected,
       -- An entry of the user that took in a payment can be older than the import.
       -- The bank's own row for it, which is hidden, says when that was.
@@ -178,7 +184,7 @@ begin
     select earlier.link as earlier_link, later.link as later_link
     from links earlier
     join links later on later.first_import > earlier.last_import
-    join numbered sent on sent.link = earlier.link and sent.day >= later.first_day
+    join numbered sent on sent.link = earlier.link and sent.day >= later.first_day and not sent.was_pending
     left join numbered again on again.link = later.link and again.day = sent.day
       and again.amount = sent.amount and again.currency = sent.currency and again.nth = sent.nth
     group by earlier.link, later.link
@@ -192,7 +198,7 @@ begin
   ) one_account
   join numbered copy on copy.link = one_account.link and copy.is_there
   join numbered kept on kept.link = one_account.other_link and kept.is_there
-    and kept.household_id is not distinct from copy.household_id
+    and kept.space is not distinct from copy.space
     and kept.amount = copy.amount and kept.currency = copy.currency
     and case
       when kept.day = copy.day and kept.nth = copy.nth
@@ -209,9 +215,17 @@ begin
         )
     end;
 
+  -- A copy that counts already, or that the next sync of its bank would count, is
+  -- left out like by an answer of the user.
+  update public.expenses e
+  set analytics_class = 'unknown', classification_source = 'user_override', updated_at = now()
+  where e.id = any(v_copies)
+    and (e.bank_account_id is not null or e.analytics_spending_multiplier <> 0 or e.analytics_counts_toward_income)
+    and e.classification_source <> 'user_override'
+    and not e.user_overrides ? 'analytics_class';
+
   -- An answer of the user is fitted to the direction, and one that an earlier
-  -- sync had written over counts again. A copy of a bank that is still there is
-  -- left out by such an answer, or its next sync would count it.
+  -- sync had written over counts again.
   update public.expenses e
   set analytics_class = coalesce(again.answer, e.analytics_class),
     classification_source = case when again.answer is null then 'bank' else 'user_override' end,
@@ -220,8 +234,7 @@ begin
     select stored.id,
       coalesce(
         stored.user_overrides ->> 'analytics_class',
-        case when stored.classification_source = 'user_override' then stored.analytics_class end,
-        case when stored.bank_account_id is not null and stored.id = any(v_copies) then 'unknown' end
+        case when stored.classification_source = 'user_override' then stored.analytics_class end
       ) as answer,
       -- Without the account less is known, so what was known before goes first.
       stored.id <> all(v_copies) and (
