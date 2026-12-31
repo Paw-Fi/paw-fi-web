@@ -1280,9 +1280,12 @@ begin
   set analytics_class = matched.analytics_class, classification_source = 'matched_transfer', updated_at = now()
   from unnest(v_ids, v_classes) matched(id, analytics_class)
   where e.id = matched.id
+    and e.user_id = p_user_id
     and e.deleted_at is null
-    and (e.classification_source <> 'matched_transfer' or e.analytics_class <> matched.analytics_class)
-    and (public.bank_transfer_side_v1(e)).is_free;
+    -- In one condition, so that only what changes is checked, not every payment
+    and case when e.classification_source <> 'matched_transfer' or e.analytics_class <> matched.analytics_class
+      then (public.bank_transfer_side_v1(e)).is_free
+    end;
 
   -- What has lost its partner goes back to the bank's word, or the user's.
   with freed as (

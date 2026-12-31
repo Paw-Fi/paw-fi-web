@@ -1218,6 +1218,26 @@ test("a sync without news writes no row", async () => {
   assert.deepEqual(await versions(), first);
 });
 
+test("settling the payments of one person does not look at anybody else's", async () => {
+  await bank.sync([payment("checking", 106, { label: TO_ACCOUNT }), payment("savings", -106, { label: FROM_ACCOUNT })]);
+  // PostgreSQL knows nothing about the tables here, as after a restore, and reads
+  // them whole when a statement doesn't name the person.
+  const looks = () =>
+    world.db.transaction(async (tx) => {
+      const calls = async () => (await rows(
+        tx, "select coalesce(sum(calls), 0)::int as n from pg_stat_xact_user_functions where funcname = 'bank_transfer_side_v1'"))[0].n;
+      await tx.query("set local track_functions = 'all'");
+      const start = await calls();
+      await tx.query("select public.settle_bank_transactions_v1($1)", [bank.user]);
+      return await calls() - start;
+    });
+  const alone = await looks();
+  assert.ok(alone > 0);
+  const other = await world.connect();
+  await other.sync(Array.from({ length: 30 }, (_, place) => payment("checking", 200 + place, {})));
+  assert.equal(await looks(), alone);
+});
+
 test("disconnecting keeps what was settled", async () => {
   const first = payment("checking", 111, { name: "Payee" });
   const items = [
