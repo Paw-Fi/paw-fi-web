@@ -43,6 +43,12 @@ export interface TableCurrency {
    */
   needsReview(claim: Claim, currency: string): boolean;
   /**
+   * Whether the table's currency column gives the claim's row another one. Not
+   * beside a second amount, which the column may be about ("Original amount",
+   * "Original currency"): such a row only needs review.
+   */
+  contradicts(claim: Claim, currency: string): boolean;
+  /**
    * The text in which a shared marker ("kr", "$") speaks against this currency
    * for this amount: not the words of rows that hold an amount in a cell of
    * its own. Undefined when no such cell holds it, and the whole text counts.
@@ -415,6 +421,11 @@ export function readTableCurrency(
         currencySource(claim.source) !== "unresolved";
       return stated !== undefined && (!stated.has(currency) ||
         (currency !== callerCurrency && !isRead));
+    },
+    contradicts: (claim, currency) => {
+      const amount = amountKey(claim.amount);
+      return !besideOthers.has(amount) &&
+        codesOf(amount)?.has(currency) === false;
     },
     markerText: (amount, currency) => {
       const key = amountKey(amount);

@@ -122,6 +122,9 @@ interface TransactionItem {
   type: "expense" | "income";
   amount: number;
   category: string;
+  // What an earlier app version saved this imported row under: the file's own
+  // word ("Lebensmittel"). Only stored duplicates are found by it.
+  formerCategory?: string;
   categoryAlreadyResolved?: boolean;
   // "user" when the user picked this row's category themselves. Optional;
   // read only with the category resolver on, and only from a signed-in user.
@@ -907,6 +910,15 @@ export async function saveTransactionsBatchInternal(
       ...(tx.type !== "income" &&
       normalizeBatchCategory(tx.category).category === "uncategorized"
         ? CATEGORIES_GUESSED_BY_6_0_3
+        : []),
+      ...(typeof tx.formerCategory === "string"
+        ? [
+            resolveBatchCategoryForStorage({
+              ...categoryInput,
+              rawCategory: tx.formerCategory,
+              ctx: untaughtCategoryContext,
+            }).category,
+          ]
         : []),
     ].filter((category) => category !== effectiveCategory);
     if (resolvedCategory.usedFallback && rawCategory.trim().length > 0) {

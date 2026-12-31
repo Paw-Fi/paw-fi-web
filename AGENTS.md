@@ -1,16 +1,6 @@
 TypeScript, Node.js, TanStack Router/Query, React and Tailwind CSS conventions for the Moneko web app. Check current docs (Context7) when using a library API not already used in this codebase.
 
-## Command Restrictions
-
-- Never run `npm`, Docker, or Supabase commands in this workspace, including through `npx`, scripts, package runners, or deployment tools.
-
-## Database migrations
-
-- Create new migrations only in the actual `moneko-web/supabase/migrations/` checkout. Use a unique UTC `YYYYMMDDHHMMSS_description.sql` filename and add a forward migration for changes to already applied SQL.
-- `moneko-web/supabase/migrations-archive/` preserves historical SQL as reference and test fixtures. Keep it outside the deployment chain. Keep temporary audit workspaces and Dev credentials outside migration discovery.
-- For routine migrations, the operator runs `supabase-dev db push`, verifies Dev, then runs `supabase-prod db push`. Check the displayed project ref and type `yes` for each push. Dev is `qbuynyxyemigtnvdujts` and Production is `pbopcsmrcykdzbilpilf`. [Routine migration workflow](docs/releases/2026-12-production-migration-readiness.md#routine-dev-and-production-migration-workflow)
-
-⸻
+`../AGENTS.md` applies in full, including the command restrictions, the Production rule and database migrations.
 
 Implementation
 • Write concise, technical, and modular TypeScript code.

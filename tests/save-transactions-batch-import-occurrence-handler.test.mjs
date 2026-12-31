@@ -192,6 +192,37 @@ test("a row without a category is recognised under the category 6.0.3 guessed fo
   ]);
 });
 
+// Earlier Desktop versions saved a file's own word as the category and an
+// income without one as "income"; now "Lebensmittel" is read as groceries. The
+// same file imported again must still find those rows, once each.
+test("a row is recognised under the file's own word an earlier Desktop saved it under", async () => {
+  const shop = { ...ride, amount: 12, currency: "EUR", date: "2026-11-03", description: "Markthalle Neun", category: "groceries", formerCategory: "Lebensmittel" };
+  const salary = { ...shop, type: "income", amount: 900, description: "Gehalt", category: "uncategorized", formerCategory: "income" };
+  const storedAs = (row, category) => ({ user_id: OWNER, import_request_key: null, semantic_key: databaseKey({ ...row, category }) });
+  const verdicts = await resend({
+    debugTraceId: "import-1-00000000:0-5", manualImportMode: true, skipSemanticDuplicates: true,
+    transactions: [
+      { ...ride, date: "2026-11-01" }, // the harness answers the first row as a replay
+      shop,
+      shop, // bought twice that day; one was stored
+      salary,
+      { ...shop, formerCategory: undefined }, // the user picked this category
+    ],
+  }, { Authorization: "Bearer session" }, {
+    stored: (rows) => {
+      const asked = (type) => rows.find((row) => row.type === type && row.date === "2026-11-03");
+      return asked("expense") ? [storedAs(asked("expense"), "lebensmittel"), storedAs(asked("income"), "income")] : [];
+    },
+  });
+  assert.deepEqual(verdicts, [
+    [0, false, "request"],
+    [1, false, "semantic"],
+    [2, true, "-"],
+    [3, false, "semantic"],
+    [4, true, "-"],
+  ]);
+});
+
 // The category is part of the stored key. Between two overlapping files the
 // user can teach one for a shop, and the server gives it to the rows of the
 // second: what the first file saved must still be found, once each.

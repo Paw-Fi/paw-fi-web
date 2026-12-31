@@ -451,6 +451,36 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name: "a currency that contradicts the file's own currency column is never saved as read",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    // The model reads the user's yen for the row the column gives in won.
+    const items = [
+      { amount: 1200, currency: "JPY", currencySource: "stated" },
+      { amount: 5000, currency: "JPY", currencySource: "stated", currencyEvidence: "金額（円）" },
+    ];
+    const rows = [["日付", "内容", "金額（円）", "通貨"], ["2026-12-29", "コンビニ", "1200", "JPY"], ["2026-12-28", "지하철", "5000", "KRW"]];
+    for (const file of [csvFile(rows), xlsxFile(rows)]) {
+      for (const importCurrency of ["JPY", undefined]) {
+        assertEquals(await analyze({ file, items, currency: "JPY", ...(importCurrency ? { importCurrency } : {}) }), ["CURRENCY_UNRESOLVED", 422]);
+      }
+      assertEquals(await analyze({ file, items, importCurrency: null, body: { fileImportJobId: "job" } }), ["PDF_REVIEW_REQUIRED", 422]);
+      const asked = await analyze({ file, items, importCurrency: null }) as unknown[][];
+      assertEquals(asked.map((row) => row.slice(0, 2)), [[1200, "JPY"], [5000, ""]]);
+    }
+    // Beside a second amount the column may be about that one.
+    const abroad = csvFile([
+      ["Datum", "Text", "Betrag", "Ursprünglicher Betrag", "Ursprüngliche Währung"],
+      ["2026-12-29", "Hotel", "120.00", "135.00", "USD"], ["2026-12-28", "Taxi", "25.00", "27.00", "USD"],
+    ]);
+    const paid = [120, 25].map((amount) => ({ amount, currency: "EUR", currencySource: "stated" }));
+    const read = await analyze({ file: abroad, items: paid, currency: "EUR" }) as unknown[][];
+    assertEquals(read.map((row) => [row[0], row[1], row[3]]), [[120, "EUR", true], [25, "EUR", true]]);
+  },
+});
+
 /** An export whose titles hold letters some currencies are written with. */
 const EXPORT = [
   ["Date", "Title", "Amount", "Type", "Category", "Currency"],

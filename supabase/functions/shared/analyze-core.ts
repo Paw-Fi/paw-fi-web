@@ -2553,6 +2553,7 @@ function deduplicateAndCleanItems(
  * resolved is never replaced by the caller's: the analysis stops and says so.
  * When nobody chose a currency (null), only one the document states counts;
  * other rows keep what the document shows, or nothing, and need review.
+ * The same goes for a currency that contradicts the file's currency column.
  */
 function readItemCurrency(params: ExtractedCurrencyInput): {
   currency: string;
@@ -2562,6 +2563,11 @@ function readItemCurrency(params: ExtractedCurrencyInput): {
 } {
   if (params.callerCurrency === null) {
     const stated = readStatedCurrency(params);
+    if (
+      stated.resolved && params.table?.contradicts(params, stated.currency)
+    ) {
+      return { currency: "", currencySymbol: "", needsReview: true };
+    }
     return stated.resolved
       ? {
           currency: stated.currency,
@@ -2578,11 +2584,14 @@ function readItemCurrency(params: ExtractedCurrencyInput): {
   }
   const reading = readExtractedCurrency(params);
   if (!reading.resolved) throw new UnresolvedCurrencyError(reading.reported);
+  if (params.table?.contradicts(params, reading.currency)) {
+    throw new UnresolvedCurrencyError(reading.currency);
+  }
   return {
     currency: reading.currency,
     currencySymbol: getCurrencySymbol(reading.currency),
     ...(reading.contested ? { contested: true } : {}),
-    // The file's currency column says otherwise: the user decides.
+    // The column's own currency, read by neither the user nor the model.
     ...(params.table?.needsReview(params, reading.currency)
       ? { needsReview: true }
       : {}),
