@@ -673,6 +673,10 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
       ) {
         continue;
       }
+      // Read with the service role: a member's personal budget is theirs alone.
+      if (budget.budget_type === "personal" && budget.user_id !== user.id) {
+        continue;
+      }
 
       // Calculate spending based on budget type
       let spentCents = 0;

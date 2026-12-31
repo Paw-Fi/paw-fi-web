@@ -42,6 +42,14 @@ test("contracts: households-summary counts shared rows, hides other members' pri
   assert.equal(JSON.stringify(asMember).includes("health"), false, "private categories do not leak");
   assert.equal(asOwner.currency, "EUR");
 
+  // A personal budget is its owner's alone; the Space's budget is everyone's.
+  const budget = { household_id: householdId, currency: "EUR", period: "monthly", amount_cents: 9000 };
+  unwrap(await owner.client.from("shared_budgets").insert({ ...budget, name: "Together", budget_type: "household" }));
+  unwrap(await owner.client.from("shared_budgets").insert({ ...budget, name: "Surprise", budget_type: "personal", user_id: owner.id }));
+  const budgetNames = async (who) => (await ok(who, "households-summary", request)).budgets.map(({ name }) => name).sort();
+  assert.deepEqual(await budgetNames(owner), ["Surprise", "Together"]);
+  assert.deepEqual(await budgetNames(member), ["Together"], "the member never sees the owner's personal budget");
+
   await refused(owner, "households-summary", { currency: "EUR" }, 400);
   await refused(outsider, "households-summary", request, 403);
   await refused(null, "households-summary", request, 401);
