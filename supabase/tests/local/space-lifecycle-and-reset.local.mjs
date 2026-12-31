@@ -300,6 +300,24 @@ test("space-lifecycle: deleting a Space whose transactions sit on wallets of ano
   assert.deepEqual(await rowsNaming(householdId), {});
 });
 
+test("space-lifecycle: Free converts a private Space to shared only while it owns no other shared one", { timeout: 120_000 }, async () => {
+  const owner = await actor();
+  const first = await space(owner, [], "Synthetic first shared Space");
+  const own = unwrap(await owner.client.from("households").insert({
+    name: "Synthetic private Space", owner_id: owner.id, currency: "EUR", is_portfolio: true,
+  }).select("id").single());
+  const convert = () => owner.client.from("households").update({ is_portfolio: false }).eq("id", own.id).select("id");
+
+  const refused = await convert();
+  assert.equal(refused.error?.code, "P0001");
+  assert.equal(refused.error.message, "Moneko Plus is required to create more than one shared space.");
+  assert.deepEqual(unwrap(await owner.client.from("households").update({ name: "Synthetic renamed" }).eq("id", first).select("name")),
+    [{ name: "Synthetic renamed" }]);
+
+  await grantPlus(owner.id);
+  assert.deepEqual(unwrap(await convert()), [{ id: own.id }]);
+});
+
 // ---------------------------------------------------------------------------
 // B. Financial-data reset
 

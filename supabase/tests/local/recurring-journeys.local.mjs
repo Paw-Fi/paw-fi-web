@@ -2802,3 +2802,36 @@ test("regression: a paid occurrence is edited (\"update-recurring-occurrence\") 
     recurringId: gym.id, scheduledOccurrenceDate: addDays(paidDate, -1), paidDate: addDays(paidDate, 4),
   }, 400)).code, "OCCURRENCE_PAID_DATE_IN_FUTURE");
 });
+
+test("regression: a rule that can never work (\"save-expense\", \"save-income\", \"update-expense\") is a final 400, and one stored before the check breaks no read of its Space", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const anchor = addDays(today(), 10);
+  const body = (rule) => entry({ date: anchor, isRecurring: true, recurrence_rule: appRule(anchor, rule) });
+  for (const endpoint of ["save-expense", "save-income"]) {
+    for (const rule of [{ interval: 1.5 }, { interval: 1001 }, { end_date: addDays(anchor, -1) }]) {
+      assert.equal((await refused(owner, endpoint, body(rule), 400)).code, "VALIDATION_ERROR", `${endpoint} ${JSON.stringify(rule)}`);
+    }
+  }
+  assert.deepEqual(await sqlJson(`select id from public.expenses where user_id = ${literal(owner.id)}`), [], "nothing was saved");
+
+  const rent = await series(owner, { anchor, householdId });
+  const refusal = await refused(owner, "update-expense", {
+    expenseId: rent.id, updates: { recurrence_rule: appRule(anchor, { end_date: addDays(anchor, -1) }) },
+  }, 400);
+  assert.deepEqual([refusal.code, refusal.reason], ["VALIDATION_ERROR", "OCCURRENCE_INVALID_INPUT"]);
+
+  // Stored before the check existed: the guard is off for this one row.
+  const broken = await series(owner, { anchor, householdId });
+  await sql(`begin; set local session_replication_role = replica;
+    update public.expenses set recurrence_rule = recurrence_rule || '{"interval": 1.5}' where id = ${literal(broken.id)}; commit;`);
+  const until = addDays(anchor, 20);
+  for (const caller of [owner, member]) {
+    assert.deepEqual(await projectedRpc(caller, rent.id, anchor, until, householdId), [[anchor, 5000]]);
+    assert.deepEqual(await projectedRpc(caller, broken.id, anchor, until, householdId), []);
+  }
+  // Its owner corrects it.
+  await ok(owner, "update-expense", { expenseId: broken.id, updates: { recurrence_rule: appRule(anchor) } });
+  assert.deepEqual(await projectedRpc(member, broken.id, anchor, until, householdId), [[anchor, 5000]]);
+});
