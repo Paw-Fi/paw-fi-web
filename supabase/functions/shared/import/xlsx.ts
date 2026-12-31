@@ -160,6 +160,34 @@ export function detectHeaderMap(row: string[]): XlsxColumnMap | null {
 // Preview builder (for LLM fallback)
 // ---------------------------------------------------------------------------
 
+export type XlsxSheets = Array<{ name: string; rows: unknown[][] }>;
+
+/** The rows of every sheet, with an amount's cell format written beside it. */
+export function readXlsxSheets(buf: Uint8Array, cellDates = true): XlsxSheets {
+  // deno-lint-ignore no-explicit-any
+  const wb = XLSX.read(buf, { type: "array", cellDates, cellNF: true }) as any;
+  const sheetNames: string[] = Array.isArray(wb.SheetNames)
+    ? wb.SheetNames
+    : [];
+  return sheetNames.flatMap((name) => {
+    const sheet = wb.Sheets[name];
+    if (!sheet) return [];
+    for (const address of Object.keys(sheet)) {
+      const text = amountWithFormatText(sheet[address]);
+      if (text !== null) sheet[address] = { t: "s", v: text };
+    }
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
+    return Array.isArray(rows) && rows.length > 0 ? [{ name, rows }] : [];
+  });
+}
+
+/** Every sheet as a table of its cells' text. */
+export function xlsxTables(sheets: XlsxSheets): string[][][] {
+  return sheets.map(({ rows }) =>
+    rows.map((row) => Array.from(row ?? [], extractCellText))
+  );
+}
+
 /**
  * Build a text preview of the spreadsheet for LLM-based fallback analysis.
  * This is used when deterministic extraction finds 0 items.
@@ -168,19 +196,9 @@ export function detectHeaderMap(row: string[]): XlsxColumnMap | null {
 export function buildXlsxPreview(
   buf: Uint8Array,
   requireComplete = false,
+  sheets?: XlsxSheets,
 ): string | null {
   try {
-    // deno-lint-ignore no-explicit-any
-    const wb = XLSX.read(buf, {
-      type: "array",
-      cellDates: requireComplete,
-      cellNF: true,
-    }) as any;
-    const sheetNames: string[] = Array.isArray(wb.SheetNames)
-      ? wb.SheetNames
-      : [];
-    if (sheetNames.length === 0) return null;
-
     const MAX_ROWS_PER_SHEET = 500;
     const MAX_COLS = 12;
     const MAX_TOTAL_ROWS = 1500;
@@ -188,34 +206,24 @@ export function buildXlsxPreview(
     let totalRows = 0;
     const sheetBlocks: string[] = [];
 
-    for (const sheetName of sheetNames) {
+    for (
+      const { name, rows } of sheets ?? readXlsxSheets(buf, requireComplete)
+    ) {
       if (!requireComplete && totalRows >= MAX_TOTAL_ROWS) break;
-      const sheet = wb.Sheets[sheetName];
-      if (!sheet) continue;
-      for (const address of Object.keys(sheet)) {
-        const text = amountWithFormatText(sheet[address]);
-        if (text !== null) sheet[address] = { t: "s", v: text };
-      }
-      // deno-lint-ignore no-explicit-any
-      const rows: any[] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-      if (!Array.isArray(rows) || rows.length === 0) continue;
 
       const remaining = MAX_TOTAL_ROWS - totalRows;
       const rowLimit = Math.min(MAX_ROWS_PER_SHEET, remaining);
-      // deno-lint-ignore no-explicit-any
       const limited = rows
         .slice(0, requireComplete ? rows.length : rowLimit)
-        // deno-lint-ignore no-explicit-any
-        .map((
-          r: any,
-        ) => (Array.isArray(r) && !requireComplete ? r.slice(0, MAX_COLS) : r));
+        .map((r) =>
+          Array.isArray(r) && !requireComplete ? r.slice(0, MAX_COLS) : r
+        );
       if (limited.length === 0) continue;
 
       totalRows += limited.length;
-      // deno-lint-ignore no-explicit-any
-      const previewLines = limited.map((r: any) => JSON.stringify(r));
+      const previewLines = limited.map((r) => JSON.stringify(r));
       sheetBlocks.push(
-        `Sheet "${sheetName}" data (${limited.length} of ${rows.length} rows):\n${
+        `Sheet "${name}" data (${limited.length} of ${rows.length} rows):\n${
           previewLines.join("\n")
         }`,
       );

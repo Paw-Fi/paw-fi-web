@@ -106,7 +106,15 @@ import { getCurrencySymbol } from "./currency-symbols.ts";
 import { decodeBase64 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 
 // Import new deterministic parser modules
-import { decodeFileBytes, parseCsvFromBytes } from "./import/csv.ts";
+import {
+  decodeFileBytes,
+  parseCsvFromBytes,
+  readCsvTable,
+} from "./import/csv.ts";
+import {
+  readTableCurrency,
+  type TableCurrency,
+} from "./import/table-currency.ts";
 import {
   parseDateFromText as parseCanonicalDate,
   type ParsedTransaction,
@@ -1679,12 +1687,20 @@ function extractJsonObject(text: string): Record<string, unknown> | null {
   return null;
 }
 
+/** A table's titles and categories are the user's own: they stay as written. */
+const TABLE_ROWS_GUIDANCE = [
+  "- The source is a table the user exported. Its columns may be in any order and any language; its headers and values say what they hold.",
+  "- Copy a row's own words exactly as written. Put its title, merchant or payee cell in merchant and its description or note cell in description; when it has only one of these, put that cell in both. Never shorten, clean up, translate, merge or replace them. This overrides every other rule about merchant and description.",
+  "- When a row has a category cell, that is its category.",
+];
+
 async function extractTransactionsJsonWithGemini(
   genAI: GenerativeAIClient,
   rawText: string,
   callerCurrency: string | null,
   callerDate: string,
   preferredTimezone?: string,
+  isTable = false,
 ): Promise<string | null> {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
@@ -1723,6 +1739,12 @@ async function extractTransactionsJsonWithGemini(
               "- Description should be short transaction context; keep it separate from merchant.",
               "- Include merchantCountry only when merchant location is explicit in the source.",
               ...buildRegionalMerchantGuidance(preferredTimezone),
+              ...(isTable
+                ? [
+                    ...TABLE_ROWS_GUIDANCE,
+                    '- Return that category cell exactly as written in an additional "category" key; omit the key when the table has no category column.',
+                  ]
+                : []),
               buildCallerAnalysisContext({
                 callerCurrency,
                 callerDate,
@@ -1784,6 +1806,7 @@ export function parseTransactionsJsonToItems(
   callerCurrency: string | null,
   callerDate: string,
   rawOcrText?: string,
+  table?: TableCurrency,
 ): ExpenseItem[] {
   const parsed = extractJsonObject(jsonText) as any;
   const items = Array.isArray(parsed?.transactions) ? parsed.transactions : [];
@@ -1823,6 +1846,7 @@ export function parseTransactionsJsonToItems(
       sourceText: rawOcrText,
       amount,
       amountEvidence: item?.amountEvidence,
+      table,
     });
     let normalizedDateAndDescription;
     try {
@@ -1886,8 +1910,9 @@ async function analyzeFromText(
   preChunkedPages?: string[], // Optional: pre-split pages from PDF extraction
   onProgress?: ProgressCallback, // Optional: progress callback for SSE streaming
   _allowDeterministicFailureFallback = false,
+  table?: TableCurrency,
 ): Promise<ExpenseItem[]> {
-  const systemInstruction = buildTransactionSystemInstruction(
+  let systemInstruction = buildTransactionSystemInstruction(
     language,
     expenseCategories,
     incomeCategories,
@@ -1897,6 +1922,14 @@ async function analyzeFromText(
     categoryRemaps,
     preferredTimezone,
   );
+  if (table) {
+    systemInstruction = [
+      systemInstruction,
+      "### TABLE ROWS",
+      ...TABLE_ROWS_GUIDANCE,
+      "- Return it as the listed category that is the same one, in whichever language it is written; only when none is, choose the closest listed category.",
+    ].join("\n");
+  }
 
   const householdPrompt = householdContext
     ? `\n${buildHouseholdContextPrompt(householdContext)}\n`
@@ -1981,6 +2014,7 @@ async function analyzeFromText(
         1,
         bodyText,
         onProgress,
+        table,
       );
       return deduplicateAndCleanItems(items);
     } catch (error) {
@@ -2029,6 +2063,7 @@ async function analyzeFromText(
         textChunks.length,
         "", // Empty for multi-chunk
         onProgress,
+        table,
       ),
     );
 
@@ -2212,6 +2247,7 @@ async function processTextChunk(
   totalChunks: number,
   originalText: string,
   onProgress?: ProgressCallback,
+  table?: TableCurrency,
 ): Promise<ExpenseItem[]> {
   const isMultiChunk = totalChunks > 1;
 
@@ -2230,7 +2266,12 @@ async function processTextChunk(
 Extract ALL transactions from this text segment. Each line that contains an amount should be treated as a separate transaction.
 Do NOT summarize - extract every single transaction.
 
-`
+${
+  // Only the first part has the table's column headers.
+  table?.header && chunkIndex > 0
+    ? `The table's header, for context only:\n${table.header}\n\n`
+    : ""
+}`
     : "";
 
   const modelNames = [...GEMINI_FALLBACK_MODEL_NAMES];
@@ -2318,6 +2359,7 @@ Do NOT summarize - extract every single transaction.
         householdContext,
         `Text-chunk${chunkIndex + 1}`,
         chunk,
+        table,
       );
       if (chunkItems.length === 0) {
         lastError = new Error(`${modelName} returned empty or invalid items`);
@@ -2364,6 +2406,7 @@ function processRawItems(
   householdContext: ReturnType<typeof resolveHouseholdContext> | null,
   logPrefix: string,
   sourceText?: string,
+  table?: TableCurrency,
 ): ExpenseItem[] {
   return rawItems
     .map((it) => {
@@ -2401,6 +2444,7 @@ function processRawItems(
         sourceText,
         amount,
         amountEvidence: it?.amountEvidence,
+        table,
       });
 
       const isHouseholdTransaction =
@@ -2522,6 +2566,9 @@ function readItemCurrency(params: ExtractedCurrencyInput): {
       ? {
           currency: stated.currency,
           currencySymbol: getCurrencySymbol(stated.currency),
+          ...(params.table?.needsReview(params, stated.currency)
+            ? { needsReview: true }
+            : {}),
         }
       : {
           currency: stated.written,
@@ -2535,6 +2582,10 @@ function readItemCurrency(params: ExtractedCurrencyInput): {
     currency: reading.currency,
     currencySymbol: getCurrencySymbol(reading.currency),
     ...(reading.contested ? { contested: true } : {}),
+    // The file's currency column says otherwise: the user decides.
+    ...(params.table?.needsReview(params, reading.currency)
+      ? { needsReview: true }
+      : {}),
   };
 }
 
@@ -4233,6 +4284,7 @@ export async function runAnalyzeExpense(
           : callerCurrency;
 
       let syntheticText = "";
+      let table: TableCurrency | undefined;
       let pdfProcessingError: string | null = null;
 
       if (textLike) {
@@ -4305,11 +4357,21 @@ export async function runAnalyzeExpense(
               syntheticText = "";
             }
           }
+          if (items.length === 0) {
+            table = readTableCurrency(
+              [readCsvTable(syntheticText)],
+              attachmentCurrency,
+            );
+          }
         }
       } else if (isSpreadsheet) {
         // XLSX/XLS: use deterministic parser from xlsx.ts module
-        const { buildXlsxPreview, parseXlsxFromBytes } =
-          await import("./import/xlsx.ts");
+        const {
+          buildXlsxPreview,
+          parseXlsxFromBytes,
+          readXlsxSheets,
+          xlsxTables,
+        } = await import("./import/xlsx.ts");
         try {
           const xlsxResult = parseXlsxFromBytes(
             bytes,
@@ -4358,13 +4420,19 @@ export async function runAnalyzeExpense(
           );
         }
 
-        if (!syntheticText) {
-          syntheticText = buildXlsxPreview(bytes, true) || "";
-          if (DEBUG_LOGS) {
-            console.log(
-              `[analyze-expense] XLSX: Prepared complete source for semantic analysis (${syntheticText.length} chars)`,
-            );
+        try {
+          const sheets = readXlsxSheets(bytes);
+          syntheticText = buildXlsxPreview(bytes, true, sheets) || "";
+          if (items.length === 0) {
+            table = readTableCurrency(xlsxTables(sheets), attachmentCurrency);
           }
+        } catch (xlsxErr) {
+          console.error("[analyze-expense] XLSX: Unreadable", xlsxErr);
+        }
+        if (DEBUG_LOGS) {
+          console.log(
+            `[analyze-expense] XLSX: Prepared complete source for semantic analysis (${syntheticText.length} chars)`,
+          );
         }
       } else if (isPdf) {
         const base64Data = b64encode(bytes);
@@ -4460,6 +4528,7 @@ export async function runAnalyzeExpense(
             attachmentCurrency,
             callerDate,
             preferredTimezone,
+            table !== undefined,
           );
           if (transactionJson) {
             const parsedItems = parseTransactionsJsonToItems(
@@ -4467,6 +4536,7 @@ export async function runAnalyzeExpense(
               attachmentCurrency,
               callerDate,
               syntheticText,
+              table,
             );
             if (parsedItems.length > 0) {
               items = parsedItems;
@@ -4494,6 +4564,8 @@ export async function runAnalyzeExpense(
             preferredTimezone,
             undefined, // no pre-chunked pages
             onProgress,
+            false,
+            table,
           );
         }
       }

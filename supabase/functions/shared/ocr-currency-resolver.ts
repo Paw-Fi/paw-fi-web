@@ -479,10 +479,12 @@ export function unresolvedCurrencyMarkerInText(params: {
   quotedEvidence?: readonly unknown[];
   /** The transaction's amount, beside which letter markers count. */
   transactionAmount?: TransactionAmountContext;
+  /** The part of a table's text where a marker counts; else all of it. */
+  markerText?: string;
 }): string | null {
   const text = normalizeEvidenceText(params.text);
   if (!text) return null;
-  const marker = findCurrencyMarkers(text, {
+  const marker = findCurrencyMarkers(params.markerText ?? text, {
     besideAmount: params.transactionAmount ?? {},
   }).find((found) =>
     !resolveCurrencyMarker({

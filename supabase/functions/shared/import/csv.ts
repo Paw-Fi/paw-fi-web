@@ -728,6 +728,15 @@ export function parseCsvFromBytes(
   };
 }
 
+/** A delimited text as a table of its cells. */
+export function readCsvTable(text: string): string[][] {
+  return parseRows(
+    text,
+    detectDelimiter(text).delimiter,
+    DEFAULT_CSV_CONFIG.maxRows + DEFAULT_CSV_CONFIG.maxHeaderScanRows,
+  );
+}
+
 /**
  * Convenience wrapper: parse CSV from a text string (already decoded).
  * Useful when the caller has already decoded the file content.

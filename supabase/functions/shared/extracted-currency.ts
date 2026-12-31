@@ -7,6 +7,7 @@ import {
   UNIQUE_CURRENCY_SYMBOLS,
 } from "./currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "./currency-symbols.ts";
+import type { TableCurrency } from "./import/table-currency.ts";
 import { unresolvedCurrencyMarkerInText } from "./ocr-currency-resolver.ts";
 
 /**
@@ -82,7 +83,7 @@ export function supportedCurrencyCode(value: unknown): string | null {
   return code.length === 3 && SUPPORTED_CURRENCY_CODES.has(code) ? code : null;
 }
 
-function currencySource(value: unknown): CurrencySource | null {
+export function currencySource(value: unknown): CurrencySource | null {
   if (typeof value !== "string") return null;
   const source = value.trim().toLowerCase();
   return (CURRENCY_SOURCES as readonly string[]).includes(source)
@@ -174,11 +175,15 @@ export interface ExtractedCurrencyInput {
    */
   amount?: unknown;
   amountEvidence?: unknown;
+  /** What the source's own cells say, when it is a table. */
+  table?: TableCurrency;
 }
 
 export function readExtractedCurrency(
   params: ExtractedCurrencyInput,
 ): ExtractedCurrency {
+  const stated = params.table?.currencyOf(params);
+  if (stated) return { resolved: true, currency: stated, basis: "stated" };
   const reading = readExtractedClaim(params);
   const callerCurrency = supportedCurrencyCode(params.callerCurrency);
   if (
@@ -203,6 +208,7 @@ export function readExtractedCurrency(
       amount: params.amount,
       evidence: params.amountEvidence,
     },
+    markerText: params.table?.markerText(params.amount, reading.currency),
   });
   return marker
     ? {
@@ -340,7 +346,7 @@ export const NO_CURRENCY_CHOSEN_GUIDANCE =
   'The user has chosen no currency, and none may be assumed: not from the language, country, bank, timezone, or a symbol several currencies use ($, ¥, kr, Rs). Return a currency code only when the document itself names it, in any language or script (its code, its name, or a symbol only one currency uses); then set currencySource to "stated" and quote those exact words in currencyEvidence on every row they apply to. Otherwise return an empty currency with currencySource "unresolved", and the symbol exactly as written, if any, in currencySymbol.';
 
 /** The supported ISO codes that stand in the text on their own ("in EUR"). */
-function codesIn(text: string): Set<string> {
+export function codesNamedIn(text: string): Set<string> {
   const codes = new Set<string>();
   let word = "";
   for (const char of `${text.normalize("NFKC")} `) {
@@ -357,7 +363,7 @@ function codesIn(text: string): Set<string> {
 
 /** Whether the text names this currency by its code, and no other. */
 function namesOnlyCode(text: string, code: string): boolean {
-  const codes = codesIn(text);
+  const codes = codesNamedIn(text);
   return codes.size === 1 && codes.has(code);
 }
 
@@ -471,7 +477,7 @@ function holdsOwnName(words: string, currency: string): boolean {
  * uses ("€", "CA$"), or by its name in any language. The model chose the
  * quote, so that it stands in the document does not prove that it does.
  */
-function namesCurrency(quote: string, currency: string): boolean {
+export function namesCurrency(quote: string, currency: string): boolean {
   // Every row of a statement may quote the same words.
   const key = `${currency} ${quote}`;
   let names = quoteVerdicts.get(key);
@@ -486,7 +492,7 @@ const quoteVerdicts = new Map<string, boolean>();
 
 function readsAsCurrency(quote: string, currency: string): boolean {
   // An exchange rate ("1 USD = 1.36 CAD") names two: neither is the row's.
-  if (codesIn(quote).size > 0) return namesOnlyCode(quote, currency);
+  if (codesNamedIn(quote).size > 0) return namesOnlyCode(quote, currency);
   const isItsSign = (value: string) =>
     currencyMarkerOf(value) === null &&
     normalizeCurrencyCode(value) === currency;
@@ -514,6 +520,8 @@ function readsAsCurrency(quote: string, currency: string): boolean {
 export function readStatedCurrency(
   params: Omit<ExtractedCurrencyInput, "callerCurrency">,
 ): { resolved: true; currency: string } | { resolved: false; written: string } {
+  const inColumn = params.table?.currencyOf(params);
+  if (inColumn) return { resolved: true, currency: inColumn };
   const reported =
     typeof params.currency === "string" ? params.currency.trim() : "";
   const isoCode = supportedCurrencyCode(reported);
@@ -546,7 +554,7 @@ export function readStatedCurrency(
   }
   // Another sign the document shows ("₩", "Rp"), never a code the model gives.
   const symbol = typeof params.symbol === "string" ? params.symbol.trim() : "";
-  const seen = codesIn(symbol).size === 0 &&
+  const seen = codesNamedIn(symbol).size === 0 &&
       (!source || source.includes(withoutNumbers(symbol)))
     ? symbol
     : "";

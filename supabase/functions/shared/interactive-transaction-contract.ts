@@ -95,6 +95,8 @@ export function parseInteractiveSource(value: unknown): InteractiveSource {
     throw new Error("Invalid interactive text");
   }
   const audio = input.audio == null ? undefined : objectValue(input.audio);
+  // A recorder also names its codec ("audio/webm;codecs=opus").
+  const audioType = String(audio?.contentType).split(";", 1)[0].trim();
   if (
     audio &&
     (!boundedText(audio.data, 16000000) ||
@@ -111,7 +113,7 @@ export function parseInteractiveSource(value: unknown): InteractiveSource {
         "audio/ogg",
         "audio/webm",
         "audio/flac",
-      ].includes(String(audio.contentType)))
+      ].includes(audioType))
   ) {
     throw new Error("Invalid interactive audio");
   }
@@ -144,7 +146,7 @@ export function parseInteractiveSource(value: unknown): InteractiveSource {
           data: audio.data as string,
           contentType: normalizeAudioContentType(
             audio.data as string,
-            audio.contentType as string,
+            audioType,
           ),
         },
       }

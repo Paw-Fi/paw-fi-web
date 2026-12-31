@@ -451,6 +451,63 @@ Deno.test({
   },
 });
 
+/** An export whose titles hold letters some currencies are written with. */
+const EXPORT = [
+  ["Date", "Title", "Amount", "Type", "Category", "Currency"],
+  ["2026-12-29", "Tim Hortons #1234", "45.00", "Expense", "Coffee", "CAD"],
+  ["2026-12-27", "Boutique FR 17", "141.22", "Expense", "Shopping", "CAD"],
+  ["2026-12-17", "L'Occitane R17", "17.00", "Expense", "Beauty", "CAD"],
+];
+const csvFile = (rows: unknown[][]) => ({
+  filename: "a.csv", contentType: "text/csv",
+  data: encodeBase64(new TextEncoder().encode(rows.map((row) => row.join(",")).join("\n"))),
+});
+const xlsxFile = (rows: unknown[][]) => {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows.map((row, at) => row.map((cell, column) =>
+    at > 0 && column === 2 ? Number(cell) : cell))), "Sheet");
+  return { filename: "a.xlsx", contentType: "application/octet-stream",
+    data: encodeBase64(new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }))) };
+};
+
+Deno.test({
+  name: "a CSV or Excel file in the user's own currency is never refused for the words in its titles",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const amounts = [45, 141.22, 17];
+    const inCad = amounts.map((amount) => [amount, "CAD"]);
+    const read = async (params: Parameters<typeof analyze>[0]) =>
+      (await analyze(params) as unknown[]).map((row) => Array.isArray(row) ? row.slice(0, 2) : row);
+    const without = EXPORT.map((row) => row.slice(0, 5));
+    for (const file of [csvFile, xlsxFile]) {
+      // However the model reports the currency the column states.
+      for (const claim of [
+        { currency: "CAD", currencySource: "stated" }, { currency: "CAD", currencySource: "default" },
+        { currency: "$", currencySource: "default" }, { currency: "", currencySource: "unresolved" },
+        { currency: "CAD$", currencySource: "stated" }, { currency: "USD", currencySource: "inferred" },
+      ]) {
+        const items = amounts.map((amount) => ({ amount, ...claim }));
+        for (const importCurrency of ["CAD", "USD"]) {
+          assertEquals(await read({ file: file(EXPORT), items, importCurrency }), inCad, JSON.stringify([claim, importCurrency]));
+        }
+        // Saved without anyone looking: only what the model read as well.
+        const unattended = await analyze({ file: file(EXPORT), items, importCurrency: null }) as unknown[][];
+        assertEquals(unattended.map((row) => row[1] === "CAD"), amounts.map(() => claim.currency === "CAD"), JSON.stringify(claim));
+        assertEquals(unattended.every((row) => row[1] === "CAD" || row[3] === true), true, JSON.stringify(claim));
+      }
+      // Without a currency column the titles still say nothing about it.
+      const items = amounts.map((amount) => ({ amount, currency: "CAD", currencySource: "default" }));
+      assertEquals(await read({ file: file(without), items, importCurrency: "CAD" }), inCad);
+    }
+    // A marker beside the amount, or in a column of its own, still counts.
+    const items = [{ amount: 45, currency: "CAD", currencySource: "default" }];
+    for (const row of [["2026-12-29", "Kaffe", "kr 45.00"], ["2026-12-29", "Kaffe", "45.00", "kr"], ["2026-12-29", "Kaffe kr 45.00", ""]]) {
+      assertEquals(await read({ file: csvFile([["Dato", "Tekst", "Beløb", ""], row]), items, importCurrency: "CAD" }), ["CURRENCY_UNRESOLVED", 422], row.join());
+    }
+  },
+});
+
 const refused = (status: number, message: string) => () =>
   new Response(JSON.stringify({ error: { code: status, message } }), { status });
 for (

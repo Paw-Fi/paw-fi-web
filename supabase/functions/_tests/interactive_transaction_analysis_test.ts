@@ -1270,6 +1270,20 @@ Deno.test("interactive: typed and bounded sources reject malformed requests befo
     }).audio?.contentType,
     "audio/mp4",
   );
+  // A recorder also names its codec.
+  for (
+    const [sent, read] of [
+      ["audio/webm;codecs=opus", "audio/webm"],
+      ["audio/mp4; codecs=mp4a.40.2", "audio/mp4"],
+    ]
+  ) {
+    assertEquals(
+      parseInteractiveSource({
+        audio: { data: "recording", contentType: sent },
+      }).audio?.contentType,
+      read,
+    );
+  }
   for (
     const value of [
       null,
@@ -1285,6 +1299,7 @@ Deno.test("interactive: typed and bounded sources reject malformed requests befo
       { image: { data: "receipt", contentType: "application/pdf" } },
       { image: { data: "x".repeat(16000001), contentType: "image/jpeg" } },
       { audio: { data: "audio", contentType: "text/plain" } },
+      { audio: { data: "audio", contentType: "text/plain;audio/webm" } },
     ]
   ) {
     let rejected = false;

@@ -273,7 +273,7 @@ function isDigit(char: string | undefined): boolean {
 }
 
 // Separators written inside or around amounts.
-const AMOUNT_SEPARATORS: ReadonlySet<string> = new Set([
+export const AMOUNT_SEPARATORS: ReadonlySet<string> = new Set([
   ".",
   ",",
   "'",
