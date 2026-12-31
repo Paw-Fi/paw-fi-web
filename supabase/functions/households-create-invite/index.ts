@@ -97,6 +97,8 @@ serve(withEdgeErrorReporting("households-create-invite", async (req) => {
       expiresInDays: body.expires_in_days,
       isReusable: body.is_reusable,
       invitedRole: body.invited_role,
+      // The invitation is saved by then and its link works: the apps show it.
+      failOnEmailError: false,
     });
 
     if (!result.success) {
@@ -110,6 +112,7 @@ serve(withEdgeErrorReporting("households-create-invite", async (req) => {
         expires_at: result.expires_at,
         is_reusable: result.is_reusable,
         invited_role: result.invited_role,
+        email_sent: result.email_sent,
       },
       200,
       corsHeaders,

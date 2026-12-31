@@ -12,7 +12,10 @@ const SPACE = "22222222-2222-4222-8222-222222222222";
 const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
 const past = new Date(Date.now() - 86_400_000).toISOString();
 
-async function planner({ subscription = null, subscriptionError = null, aiChoice = null, rows = {} } = {}) {
+// PostgREST answers with at most `max_rows` rows (config.toml).
+const MAX_ROWS = 1000;
+
+async function planner({ subscription = null, subscriptionError = null, aiChoice = null, rows = {}, failingFrom = null } = {}) {
   const aiCalls = [];
   const prompts = [];
   const reports = [];
@@ -29,7 +32,13 @@ async function planner({ subscription = null, subscriptionError = null, aiChoice
       if (rows[q.table]) {
         const matches = (row) =>
           Object.entries(q.filters).every(([column, value]) => !(column in row) || row[column] === value);
-        return { data: rows[q.table].filter(matches), error: null };
+        const found = rows[q.table].filter(matches);
+        if (q.terminal === "maybeSingle") return { data: found[0] ?? null, error: null };
+        const [, from = 0, to = Infinity] = q.calls.find(([name]) => name === "range") ?? [];
+        if (failingFrom !== null && from >= failingFrom) {
+          return { data: null, error: { message: "scripted read failure" } };
+        }
+        return { data: found.slice(from, Math.min(to + 1, from + MAX_ROWS)), error: null };
       }
       return undefined;
     },
@@ -229,4 +238,44 @@ test("a Personal question counts Personal entries only, a Space question the Spa
 
   const shared = await planner({ subscription: plus, rows });
   assert.equal(statsOf(await shared.send(space)).netCashflowToDate, -500);
+});
+
+// 7 entries a day for a year: the days before today are on the last pages.
+const manyEntries = Array.from({ length: 2527 }, (_, i) => entry(Math.floor(i / 7) - 360, -1000));
+
+test("every entry of the year counts, however many answers of the database it takes", async () => {
+  const { send, client } = await planner({ subscription: plus, rows: { expenses: manyEntries } });
+  assert.equal(statsOf(await send(personal)).netCashflowToDate, -25270);
+  const reads = client.queries.filter((q) => q.table === "expenses");
+  assert.deepEqual(
+    reads.map((q) => q.calls.find(([name]) => name === "range").slice(1)),
+    [[0, 999], [1000, 1999], [2000, 2999]],
+  );
+  // Without an order of its own, a row of the same day can be on two pages or on none.
+  for (const { calls } of reads) {
+    assert.deepEqual(calls.filter(([name]) => name === "order").map(([, column]) => column), ["date", "id"]);
+  }
+});
+
+test("a page that cannot be read is reported, and the pages before it do not pass for the year", async () => {
+  const { send, reports } = await planner({ subscription: plus, rows: { expenses: manyEntries }, failingFrom: 2000 });
+  assert.equal(statsOf(await send(personal)).netCashflowToDate, 0);
+  assert.ok(reports.some(({ code, phase }) => code === "SCENARIO_DATA_READ_FAILED" && phase === "expenses_read"));
+});
+
+test("the answer is in the user's stored language, and in the app's when none is stored", async () => {
+  for (const [stored, sent, expected] of [
+    ["zh_TW", "zh", "zh-TW"],
+    ["ur", "en", "ur"],
+    [null, "zh-TW", "zh-TW"],
+    [null, "de", "de"],
+  ]) {
+    const { send, prompts } = await planner({
+      subscription: plus,
+      rows: { user_contacts: stored ? [{ user_id: USER, preferred_language: stored }] : [] },
+    });
+    await send({ ...personal, language: sent });
+    assert.ok(prompts.length > 0);
+    assert.ok(prompts[0].includes(`- Response MUST be in ${expected}.`), `${stored} ${sent}`);
+  }
 });

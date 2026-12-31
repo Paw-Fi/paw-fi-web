@@ -453,6 +453,36 @@ test("legacy personalized email invites retain message, admin role, and delivery
   }
 });
 
+test("an invitation whose email could not be sent is still answered with its link", async () => {
+  const originalFetch = globalThis.fetch;
+  const invited = {
+    household_id: householdId,
+    invited_email: "ana@example.com",
+  };
+  try {
+    for (const [mail, sent] of [
+      [async () => new Response("{}", { status: 200 }), true],
+      [async () => new Response("address refused", { status: 422 }), false],
+      [async () => { throw new TypeError("connection closed"); }, false],
+    ]) {
+      globalThis.fetch = mail;
+      const h = harness("households-create-invite");
+      const result = await h.request(invited);
+      assert.equal(result.status, 200);
+      assert.equal(result.body.email_sent, sent);
+      const saved = h.calls.find((call) => call.operation === "insert").payload;
+      assert.equal(result.body.token, saved.token);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  // A link nobody was mailed has nothing to report.
+  const link = await harness("households-create-invite").request({
+    household_id: householdId,
+  });
+  assert.equal(link.body.email_sent, false);
+});
+
 test("legacy nullable recipient still creates a single-use general link", async () => {
   const h = harness("households-create-invite");
   const result = await h.request({

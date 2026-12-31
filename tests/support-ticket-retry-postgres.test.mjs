@@ -98,3 +98,11 @@ test("what is not the same report gets a ticket of its own", async (t) => {
   assert.equal(ids.size, 3 + others.length);
   assert.equal((await tickets()).length, 3 + others.length);
 });
+
+test("a whole report in four Chinese characters is a ticket, a shorter one is not", async (t) => {
+  const { send, tickets } = await world(t);
+  const refused = await send({ type: "bug", message: " 余额错 " });
+  assert.equal(refused.http, 400);
+  assert.equal((await send({ type: "bug", message: " 余额错误 " })).http, 200);
+  assert.deepEqual(await tickets(), [{ message: "余额错误", photos: 0 }]);
+});

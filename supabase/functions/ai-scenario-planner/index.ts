@@ -6,6 +6,7 @@ import {
   readAiProcessingChoice,
 } from "../shared/ai-processing-choice.ts";
 import { authenticateUser } from "../shared/auth.ts";
+import { resolveAiResponseLanguage } from "../shared/ai-response-language.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import {
   createVertexGenerativeAI,
@@ -205,6 +206,25 @@ function convertAmount(
   const toRate = rates[toCurrency];
   if (!fromRate || !toRate) return null;
   return (amount / fromRate) * toRate;
+}
+
+// One answer of the database holds at most this many rows (`max_rows`).
+const PAGE_SIZE = 1000;
+
+/** Every row of a query with a stable order, or none when a page fails. */
+async function readAllRows<T>(
+  page: (from: number, to: number) => PromiseLike<{
+    data: T[] | null;
+    error: { message: string } | null;
+  }>,
+): Promise<{ data: T[] | null; error: { message: string } | null }> {
+  const rows: T[] = [];
+  for (let from = 0;; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < PAGE_SIZE) return { data: rows, error: null };
+  }
 }
 
 // Convert locale-specific digits (Arabic-Indic, Eastern-Arabic, Thai, etc.) to ASCII
@@ -560,37 +580,39 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
     ).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 
     // Build base queries for expenses and budgets (select only fields actually used)
-    let expensesQuery = supabaseClient
-      .from("expenses")
-      .select(
-        "user_id,date,amount_cents,currency,category,owner_type,type,privacy_scope,analytics_is_final,analytics_spending_multiplier,analytics_counts_toward_income",
-      )
-      .gte("date", fromStr)
-      .lte("date", toStr)
-      .in("currency", selectedCurrencies)
-      .eq("analytics_is_final", true)
-      .is("deleted_at", null)
-      .or("is_recurring.eq.false,is_recurring.is.null");
-
-    if (mode === "household") {
-      expensesQuery = expensesQuery
-        .eq("household_id", householdId)
-        .or(`user_id.eq.${userId},privacy_scope.eq.full`);
-    } else {
-      expensesQuery = expensesQuery
-        .eq("user_id", userId)
-        .is("household_id", null);
-    }
+    const expensesQuery = () => {
+      const query = supabaseClient
+        .from("expenses")
+        .select(
+          "user_id,date,amount_cents,currency,category,owner_type,type,privacy_scope,analytics_is_final,analytics_spending_multiplier,analytics_counts_toward_income",
+        )
+        .gte("date", fromStr)
+        .lte("date", toStr)
+        .in("currency", selectedCurrencies)
+        .eq("analytics_is_final", true)
+        .is("deleted_at", null)
+        .or("is_recurring.eq.false,is_recurring.is.null");
+      return mode === "household"
+        ? query
+          .eq("household_id", householdId)
+          .or(`user_id.eq.${userId},privacy_scope.eq.full`)
+        : query.eq("user_id", userId).is("household_id", null);
+    };
 
     // Budgets are now stored as monthly totals in the budgets table.
     // We fetch the relevant months for the current window and derive
     // both monthly and per-day budget figures from total_budget_cents.
-    let budgetsQuery = supabaseClient
-      .from("budgets")
-      .select("period_month,total_budget_cents,currency")
-      .gte("period_month", fromStr)
-      .lte("period_month", toStr)
-      .in("currency", selectedCurrencies);
+    const budgetsQuery = () => {
+      const query = supabaseClient
+        .from("budgets")
+        .select("period_month,total_budget_cents,currency")
+        .gte("period_month", fromStr)
+        .lte("period_month", toStr)
+        .in("currency", selectedCurrencies);
+      return mode === "household"
+        ? query.eq("household_id", householdId)
+        : query.eq("user_id", userId).is("household_id", null);
+    };
 
     const { data: rateSnapshot } = await supabaseClient
       .from("currency_rate_snapshots")
@@ -602,26 +624,33 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
         ? (rateSnapshot.rates as Record<string, number>)
         : { USD: 1 };
 
-    if (mode === "household") {
-      budgetsQuery = budgetsQuery.eq("household_id", householdId);
-    } else {
-      budgetsQuery = budgetsQuery
-        .eq("user_id", userId)
-        .is("household_id", null);
-    }
+    const accountsQuery = () => {
+      const query = supabaseClient
+        .from("accounts")
+        .select("name, currency, is_default, is_system")
+        .eq("is_archived", false)
+        .in("currency", selectedCurrencies);
+      return mode === "household"
+        ? query.eq("household_id", householdId)
+        : query.eq("user_id", userId).is("household_id", null);
+    };
 
-    let accountsQuery = supabaseClient
-      .from("accounts")
-      .select("name, currency, is_default, is_system")
-      .eq("is_archived", false)
-      .in("currency", selectedCurrencies);
-    if (mode === "household") {
-      accountsQuery = accountsQuery.eq("household_id", householdId);
-    } else {
-      accountsQuery = accountsQuery
-        .eq("user_id", userId)
-        .is("household_id", null);
+    // The answer is in the user's stored language; the app's language stands in
+    // when none is stored or it cannot be read.
+    const { data: contact, error: contactError } = await supabaseClient
+      .from("user_contacts")
+      .select("preferred_language")
+      .eq("user_id", userId)
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (contactError) {
+      console.warn("Preferred language fetch error:", contactError.message);
     }
+    const responseLanguage = resolveAiResponseLanguage(
+      contact?.preferred_language,
+      languageRaw,
+    );
 
     // Run expenses, budgets and accounts queries in parallel
     const [
@@ -629,9 +658,16 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
       { data: budgets, error: budgetsError },
       { data: accounts },
     ] = await Promise.all([
-      expensesQuery.order("date", { ascending: true }),
-      budgetsQuery.order("period_month", { ascending: true }),
-      accountsQuery.order("is_default", { ascending: false }),
+      readAllRows((from, to) =>
+        expensesQuery().order("date").order("id").range(from, to)
+      ),
+      readAllRows((from, to) =>
+        budgetsQuery().order("period_month").order("id").range(from, to)
+      ),
+      readAllRows((from, to) =>
+        accountsQuery().order("is_default", { ascending: false }).order("id")
+          .range(from, to)
+      ),
     ]);
 
     if (expensesError) {
@@ -879,7 +915,7 @@ SCOPE:
 HARD OUTPUT RULES (violating = failure):
 1. Output MUST be Markdown.
 2. Keep the answer concise: 8–14 visible lines.
-3. Header MUST be translated to ${language}: "# YES", "# NO", or "# CAUTION" (e.g. "# OUI").
+3. Header MUST be translated to ${responseLanguage}: "# YES", "# NO", or "# CAUTION" (e.g. "# OUI").
 4. Tone: supportive, concrete, non-judgmental.
 5. Use ${currencySymbol} for display-currency amounts and include currency codes when useful.
 
@@ -930,8 +966,8 @@ USER_DATA:
 ${mode === "household" ? `- HouseholdMembers: ${JSON.stringify(householdMembersSummary)}` : ""}
 
 LANGUAGE:
-- Response MUST be in ${language}.
-- Translate ALL labels and headers (including "# YES/NO/CAUTION", "Verdict", "The Math", etc) to ${language}.
+- Response MUST be in ${responseLanguage}.
+- Translate ALL labels and headers (including "# YES/NO/CAUTION", "Verdict", "The Math", etc) to ${responseLanguage}.
 - Use local currency/number format.`;
 
     const genAI = createScenarioGenerativeAI();
@@ -947,7 +983,7 @@ LANGUAGE:
     const metaPayload = {
       currency: displayCurrency,
       targetDate: targetDateStr,
-      language,
+      language: responseLanguage,
       mode,
       householdId: mode === "household" ? householdId : null,
       currencies: {
@@ -1014,7 +1050,7 @@ LANGUAGE:
             context: {
               fallbackModelName: modelNames.slice(1).join(","),
               mode,
-              language,
+              language: responseLanguage,
               displayCurrency,
               selectedCurrencies,
             },

@@ -29,6 +29,8 @@ interface SupportTicketRequest {
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
 const BUCKET_ID = "support-attachments";
+// A whole report fits in a few characters of Chinese, Japanese or Korean.
+const MIN_MESSAGE_LENGTH = 4;
 // Sending the same report again within this time is a retry, not a new ticket.
 const RETRY_WINDOW_MS = 30 * 60 * 1000;
 
@@ -161,8 +163,8 @@ function validateRequest(payload: SupportTicketRequest): string | null {
     return "Message is required";
   }
 
-  if (payload.message.trim().length < 10) {
-    return "Message must be at least 10 characters";
+  if (payload.message.trim().length < MIN_MESSAGE_LENGTH) {
+    return `Message must be at least ${MIN_MESSAGE_LENGTH} characters`;
   }
 
   if (payload.attachments && payload.attachments.length > MAX_ATTACHMENTS) {

@@ -229,20 +229,26 @@ async function sendInviteEmail(params: {
   });
   const { html, text, subject } = template.localize?.(language) ?? template;
 
-  const response = await fetch(`${resolveResendApiBaseUrl()}/emails`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${params.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: params.from,
-      to: [params.to],
-      subject,
-      html,
-      text,
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${resolveResendApiBaseUrl()}/emails`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: params.from,
+        to: [params.to],
+        subject,
+        html,
+        text,
+      }),
+    });
+  } catch (error) {
+    console.error("Resend email failed:", error);
+    return failure(502, "Failed to send invitation email");
+  }
 
   if (!response.ok) {
     const errorBody = await response.text();

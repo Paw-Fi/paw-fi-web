@@ -57,7 +57,7 @@ test("regression: support tickets belong to the caller and invalid attachments n
   const other = await actor();
   const tickets = () => sqlJson(`select type, message, source, platform from public.support_tickets where user_id = ${literal(user.id)}`);
 
-  await refused(user, "support-ticket-create", { message: "too short" }, 400);
+  await refused(user, "support-ticket-create", { message: "abc" }, 400);
   await refused(user, "support-ticket-create", { message: "x".repeat(20), attachments: Array(6).fill({ base64: "AA==" }) }, 400);
   const oversize = Buffer.alloc(5 * 1024 * 1024 + 1).toString("base64");
   const tooLarge = await refused(user, "support-ticket-create", {
