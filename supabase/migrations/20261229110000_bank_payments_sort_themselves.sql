@@ -12,7 +12,8 @@
 -- What it is comes from the first of these that says something:
 --   1. the user's answer for this payment ('user_override');
 --   2. the category the user gave it ('user_category');
---   3. the user's answer for the payee ('payee_answer');
+--   3. the user's answer for the payee ('payee_answer'), unless the payment came
+--      after it and reached another account of theirs, which is 6;
 --   4. a category the user had remembered for the payee ('user_category');
 --   5. the bank's transaction code;
 --   6. the other half in another account of the user ('matched_transfer');
@@ -595,8 +596,12 @@ begin
   else
     new.user_overrides := coalesce(new.user_overrides, '{}'::jsonb)
       - array['analytics_class', 'classification_source', 'classification_review_state', 'classification_review_reason'];
-    new.classification_reviewed_at := null;
-    new.classification_reviewed_by := null;
+    -- With an answer for the payee: when it was given, if this payment was listed
+    -- then, and by whom, if it was given for this one.
+    if v_source <> 'payee_answer' then
+      new.classification_reviewed_at := null;
+      new.classification_reviewed_by := null;
+    end if;
   end if;
   return new;
 end;
@@ -682,11 +687,53 @@ alter table public.bank_payee_answers enable row level security;
 revoke all on table public.bank_payee_answers from public, anon, authenticated;
 grant select, insert, update, delete on table public.bank_payee_answers to service_role;
 
+-- The entries of the user that hold a bank payment. 20261229110100 says how they
+-- come to it. The table is here because an answer has to know them.
+create table public.bank_payment_matches (
+  expense_id uuid not null references public.expenses (id) on delete cascade,
+  bank_expense_id uuid not null references public.expenses (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  evidence text not null check (evidence in ('payee', 'wallet', 'habit', 'foreign_payee', 'bill', 'user')),
+  bank_was_first boolean not null,
+  -- The entry before it took the bank's payment in.
+  entry jsonb not null,
+  matched_at timestamptz not null default now(),
+  separated_at timestamptz,
+  primary key (expense_id, bank_expense_id)
+);
+comment on table public.bank_payment_matches is
+  'A user''s entry (expense_id) and the bank''s row for the same payment, which is hidden. With separated_at: two payments, unless the user joins them.';
+create unique index bank_payment_matches_entry_key
+  on public.bank_payment_matches (expense_id) where separated_at is null;
+create unique index bank_payment_matches_bank_key
+  on public.bank_payment_matches (bank_expense_id) where separated_at is null;
+create index bank_payment_matches_bank_idx on public.bank_payment_matches (bank_expense_id);
+create index bank_payment_matches_user_idx on public.bank_payment_matches (user_id);
+alter table public.bank_payment_matches enable row level security;
+revoke all on table public.bank_payment_matches from public, anon, authenticated;
+grant select, insert, update, delete on table public.bank_payment_matches to service_role;
+
+-- The user has recorded this bank payment as well: as an entry, or as a bill they
+-- have confirmed by hand.
+create function public.is_recorded_by_user_v1(p_row public.expenses)
+returns boolean
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  return p_row.recurring_confirmation_source is not distinct from 'user' or exists (
+    select 1 from public.bank_payment_matches held where held.expense_id = p_row.id and held.separated_at is null
+  );
+end;
+$$;
+
 -- What a stored payment can be in a transfer between the user's own accounts.
--- side: 'named' (the bank or the user calls it money moved), 'open' (nobody says
--- what it is), 'unsure' (the bank guesses something else), else null. partner is
--- set where the bank says that a debt is paid, and which: a 'loan' (for a home, a
--- car or studies), what a 'lender' has paid for, or any 'debt'.
+-- side: 'named' (the bank or the user calls it money moved), 'answered' (the bank
+-- does, but the user has said that this payee's payments count), 'open' (nobody
+-- says what it is), 'unsure' (the bank guesses something else), else null. partner
+-- is set where the bank says that a debt is paid, and which: a 'loan' (for a home,
+-- a car or studies), what a 'lender' has paid for, or any 'debt'.
 create function public.bank_transfer_side_v1(
   p_row public.expenses,
   out side text,
@@ -703,13 +750,36 @@ set search_path = ''
 as $$
 declare
   v_bank record;
+  v_is_answered boolean;
 begin
   select * into v_bank from public.bank_payment_evidence_v1(p_row);
   direction := v_bank.direction;
   kind := v_bank.kind;
   account_type := v_bank.account_type;
   debt := v_bank.debt;
-  is_free := p_row.classification_source not in ('user_override', 'user_category', 'payee_answer')
+  -- An answer for a payee was not given for the payments that came after it. When
+  -- the bank of another account says that it has received one, it was only moved.
+  v_is_answered := case p_row.classification_source
+    when 'payee_answer' then p_row.classification_reviewed_at is null
+      and p_row.analytics_class in ('consumer_spend', 'bank_fee', 'refund_or_reversal', 'income')
+    when 'matched_transfer' then exists (
+      select 1
+      from public.bank_payee_answers answer
+      where answer.user_id = p_row.user_id
+        and answer.household_id is not distinct from p_row.household_id
+        and answer.direction = p_row.analytics_direction
+        and answer.payee = public.bank_payee_key_v1(p_row)
+        and answer.analytics_class in ('consumer_spend', 'bank_fee', 'refund_or_reversal', 'income')
+        and answer.answered_at < coalesce((
+          select bank.inserted_at
+          from public.bank_payment_matches held
+          join public.expenses bank on bank.id = held.bank_expense_id
+          where held.expense_id = p_row.id and held.separated_at is null
+        ), p_row.inserted_at)
+    )
+    else false
+  end;
+  is_free := (p_row.classification_source not in ('user_override', 'user_category', 'payee_answer') or v_is_answered)
     and p_row.classification_review_state <> 'provider_restored';
 
   -- An answer that leaves a payment out of the totals does not say what it was,
@@ -754,6 +824,9 @@ begin
       -- "Some other income" is what a bank calls money it cannot place.
       or p_row.provider_pfc_detailed in ('INCOME_OTHER', 'INCOME_OTHER_INCOME') then 'unsure'
   end;
+  if v_is_answered then
+    side := case side when 'named' then 'answered' when 'open' then 'unsure' else side end;
+  end if;
   if direction = 'out' then
     partner := case kind when 'instalment' then 'loan' when 'pay_later' then 'lender' when 'debt' then 'debt' end;
   end if;
@@ -761,7 +834,8 @@ end;
 $$;
 
 -- What a payee's other payments say about those the bank does not explain, or
--- gives no category (step 2 of settle_bank_transactions_v1).
+-- gives no category (step 2 of settle_bank_transactions_v1). Known transfers are
+-- among them, because that is what can have made them one.
 -- Without nested loops, like the next one: after a first sync nothing tells the
 -- planner how many payments there are, and it would compare each with each. So
 -- everything is read by user. Both only read, because the setting would hold for
@@ -795,10 +869,9 @@ begin
       and e.is_recurring is not true
       and e.analytics_direction <> 'none'
       and coalesce(e.provider_pfc_primary, 'OTHER') = 'OTHER'
-      and (p_expense_ids is null or e.id = any(p_expense_ids) or e.classification_review_state = 'needs_review')
-      and e.classification_source not in (
-        'user_override', 'user_category', 'payee_answer', 'matched_transfer', 'ai_category'
-      )
+      and (p_expense_ids is null or e.id = any(p_expense_ids) or e.classification_review_state = 'needs_review'
+        or e.classification_source = 'matched_transfer')
+      and e.classification_source not in ('user_override', 'user_category', 'payee_answer', 'ai_category')
       and e.classification_review_state <> 'provider_restored'
       and not e.user_overrides ? 'category'
       and (bank.kind is null or said_so.has_no_category)
@@ -892,8 +965,10 @@ $$;
 -- received can take a week to be listed, and be listed in parts.
 -- A loan that is paid with instalments, by the word of the bank they come from,
 -- charges nothing of its own: it is all in them. So each of its payments counts.
--- Returns each payment the user has not decided about, with what it is.
-create function public.own_transfers_v1(p_user_id uuid, p_expense_ids uuid[])
+-- p_moved are payments the bank does not explain, but calls money moved whenever
+-- else it was this payee. Returns each payment the user has not decided about,
+-- with what it is.
+create function public.own_transfers_v1(p_user_id uuid, p_expense_ids uuid[], p_moved uuid[])
 returns table (expense_id uuid, analytics_class text)
 language plpgsql
 stable
@@ -955,7 +1030,8 @@ begin
         -- What a bank that is gone has sent changes only when everything is
         -- decided again.
         e.deleted_at is null and (e.bank_account_id is not null or p_expense_ids is null) as is_live,
-        evidence.*
+        case when evidence.side = 'open' and e.id = any(p_moved) then 'named' else evidence.side end as side,
+        evidence.partner, evidence.direction, evidence.account_type, evidence.debt, evidence.is_free
       from sums
       join amounts on amounts.cents = sums.cents and amounts.currency = sums.currency
       join public.expenses e on e.user_id = p_user_id and e.id = amounts.ids[1]
@@ -969,7 +1045,7 @@ begin
         paid.household_id is not distinct from received.household_id as is_same_space,
         abs(paid.day - received.day) as days,
         case
-          when paid.side = 'named' and received.side = 'named' then 1
+          when paid.side in ('named', 'answered') and received.side in ('named', 'answered') then 1
           when 'named' in (paid.side, received.side) and 'open' in (paid.side, received.side) then 2
           when 'named' in (paid.side, received.side) then 3
           when paid.side = 'open' and received.side = 'open' then 4
@@ -1042,105 +1118,191 @@ begin
 end;
 $$;
 
--- Settles what the user's payments say about each other: answers for a payee,
--- what the bank has said about the same payee, and money moved between two of
--- their accounts, also when these belong to different banks or Spaces.
--- p_expense_ids are the payments that are new or changed, null means all. A row
--- is written only when its decision changes. Payments the user decided about are
--- read but never changed.
-create function public.settle_bank_transactions_v1(p_user_id uuid, p_expense_ids uuid[] default null)
+-- What the user has said about the payees of these payments. An answer holds for
+-- what was listed with it, for what still waits for one, and for every payment
+-- that comes after it. What was listed keeps it until the user says something
+-- else, whatever the bank changes; the rest has it as long as it has the name.
+-- What the bank had named before stays as it is, because the same text can stand
+-- for many things ("Online transfer"), and so does a transfer whose other half is
+-- known. p_are_news: the bank has just sent these payments, or brought them back,
+-- so their names can be new.
+create function public.apply_payee_answers_v1(p_user_id uuid, p_expense_ids uuid[], p_are_news boolean default false)
 returns void
 language plpgsql
 set search_path = ''
 as $$
-declare
-  v_ids uuid[];
-  v_classes text[];
 begin
-  -- The two sides of a transfer can arrive in two syncs at the same time.
-  perform pg_advisory_xact_lock(hashtextextended('bank_payments:' || p_user_id::text, 0));
+  if p_are_news then
+    -- A bank can give a payment another name, for one when it posts what was
+    -- pending. The next ones will change like it, so the answer that was given for
+    -- this payment holds for the new name, too, unless a later one says otherwise
+    -- about that name or this payment. An entry that holds the payment can be
+    -- something else: that says nothing about the next ones.
+    insert into public.bank_payee_answers as answer
+      (user_id, household_id, direction, payee, analytics_class, expense_id, answered_at)
+    select distinct on (given.household_id, given.direction, named.payee)
+      p_user_id, given.household_id, given.direction, named.payee, given.analytics_class, given.expense_id,
+      given.answered_at
+    from public.bank_payee_answers given
+    join public.expenses answered on answered.id = given.expense_id
+    left join public.bank_payment_matches held
+      on held.bank_expense_id = given.expense_id and held.separated_at is null
+    join public.expenses e
+      on e.id = coalesce(held.expense_id, given.expense_id) and e.analytics_direction = given.direction
+    cross join lateral (select public.bank_payee_key_v1(e) as payee) named
+    where given.user_id = p_user_id
+      and e.id = any(p_expense_ids)
+      and e.provider is not null
+      and (e.classification_source <> 'payee_answer' or e.analytics_class = given.analytics_class)
+      and (answered.classification_source not in ('user_override', 'user_category')
+        or answered.analytics_class = given.analytics_class)
+      and named.payee is not null
+    order by given.household_id, given.direction, named.payee, given.answered_at desc
+    on conflict (user_id, direction, payee, coalesce(household_id, '00000000-0000-0000-0000-000000000000'::uuid))
+    do update set analytics_class = excluded.analytics_class, expense_id = excluded.expense_id,
+      answered_at = excluded.answered_at
+    where answer.answered_at < excluded.answered_at;
 
-  -- 1. Answers for a payee. A bank can change the text of a payment, and with it
-  -- the payee.
-  update public.expenses e
-  set classification_source = 'bank', updated_at = now()
-  where e.user_id = p_user_id
-    and e.id = any(p_expense_ids)
-    and e.classification_source = 'payee_answer'
-    and not exists (
-      select 1 from public.bank_payee_answers answer
-      where answer.user_id = p_user_id
-        and answer.household_id is not distinct from e.household_id
-        and answer.direction = e.analytics_direction
-        and answer.payee = public.bank_payee_key_v1(e)
-    );
+    -- A payment that was not listed takes what is said about the name it has now.
+    -- Only one that the user has moved to another Space keeps what was said here.
+    with named as materialized (
+      select e.id, public.bank_payee_key_v1(e) as payee
+      from public.expenses e
+      where e.user_id = p_user_id and e.id = any(p_expense_ids)
+        and e.classification_source = 'payee_answer' and e.classification_reviewed_at is null
+    )
+    update public.expenses e
+    set classification_source = 'bank', updated_at = now()
+    from named
+    where e.id = named.id
+      and e.classification_source = 'payee_answer'
+      and e.classification_reviewed_at is null
+      and not e.user_overrides ? 'household_id'
+      and not exists (
+        select 1
+        from public.bank_payee_answers answer
+        where answer.user_id = p_user_id
+          and answer.household_id is not distinct from e.household_id
+          and answer.direction = e.analytics_direction
+          and answer.analytics_class = e.analytics_class
+          and answer.payee = named.payee
+      );
+  end if;
 
   if exists (select 1 from public.bank_payee_answers answer where answer.user_id = p_user_id) then
     update public.expenses e
     set analytics_class = answer.analytics_class, classification_source = 'payee_answer', updated_at = now()
     from public.bank_payee_answers answer
     where e.user_id = p_user_id
+      and e.id = any(p_expense_ids)
       and e.provider is not null
-      and e.bank_account_id is not null
-      and e.deleted_at is null
+      -- What is hidden because its account is not shared can come back.
+      and (e.deleted_at is null or e.deleted_reason = 'bank_account_inactive')
       and e.is_recurring is not true
-      and (p_expense_ids is null or e.id = any(p_expense_ids) or e.classification_review_state = 'needs_review')
-      and e.classification_source not in ('user_override', 'payee_answer')
+      and e.classification_source not in ('user_override', 'payee_answer', 'matched_transfer')
       and e.classification_review_state <> 'provider_restored'
       and not e.user_overrides ? 'category'
+      -- A second copy that 20261229110400 has left is no payment.
+      and not (e.bank_account_id is null and e.analytics_class = 'unknown' and e.classification_version < 3)
       and answer.user_id = p_user_id
       and answer.household_id is not distinct from e.household_id
       and answer.direction = e.analytics_direction
-      and answer.payee = public.bank_payee_key_v1(e);
+      and answer.payee = public.bank_payee_key_v1(e)
+      -- Leaving a payee out says nothing about what the user has recorded as well,
+      -- whichever came first (20261229110100).
+      and (answer.analytics_class <> 'unknown' or not public.is_recorded_by_user_v1(e));
   end if;
+end;
+$$;
+
+-- Settles what the user's payments say about each other: what the bank has said
+-- about the same payee, and money moved between two of their accounts, also when
+-- these belong to different banks or Spaces. p_expense_ids are the payments to
+-- look at, null means all. A row is written only when its decision changes.
+-- Payments the user decided about are read but never changed.
+create function public.settle_bank_transactions_v1(p_user_id uuid, p_expense_ids uuid[] default null)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_moved uuid[];
+  v_ids uuid[];
+  v_classes text[];
+begin
+  -- The two sides of a transfer can arrive in two syncs at the same time.
+  perform pg_advisory_xact_lock(hashtextextended('bank_payments:' || p_user_id::text, 0));
+
+  -- 1. An answer that is there since: another payment has got this name, or this
+  -- one was moved to another Space.
+  perform public.apply_payee_answers_v1(p_user_id, array(
+    select e.id
+    from public.expenses e
+    where e.user_id = p_user_id and e.provider is not null and e.classification_review_state = 'needs_review'
+  ));
 
   -- 2. Banks name a payee in one payment and say nothing in the next. What they
   -- (or AI) say about it nine times out of ten holds for the silent ones too, and
   -- money back from a shop is a refund. That money only moved has to be said
-  -- three times, because such money counts as nothing.
-  update public.expenses e
-  set analytics_class = case when found.is_open then found.analytics_class else e.analytics_class end,
-    classification_source = case when found.is_open then 'payee_history' else e.classification_source end,
-    category = case when found.has_no_category then coalesce(found.category, e.category) else e.category end,
-    provider_fields = case
-      when found.has_no_category and found.category is not null
-        then e.provider_fields || jsonb_build_object('category', found.category, 'category_source', 'payee')
-      else e.provider_fields
-    end,
-    updated_at = now()
-  from public.explained_by_payee_v1(p_user_id, p_expense_ids) found
-  where e.id = found.expense_id
-    and ((found.is_open and (e.classification_source <> 'payee_history' or e.analytics_class <> found.analytics_class))
-      or (found.has_no_category and found.category is not null));
+  -- three times, because such money counts as nothing. This update and the next
+  -- two check the row itself again: the user may answer meanwhile.
+  with found as materialized (
+    select * from public.explained_by_payee_v1(p_user_id, p_expense_ids)
+  ), explained as (
+    update public.expenses e
+    set analytics_class = case when found.is_open then found.analytics_class else e.analytics_class end,
+      classification_source = case when found.is_open then 'payee_history' else e.classification_source end,
+      category = case when found.has_no_category then coalesce(found.category, e.category) else e.category end,
+      provider_fields = case
+        when found.has_no_category and found.category is not null
+          then e.provider_fields || jsonb_build_object('category', found.category, 'category_source', 'payee')
+        else e.provider_fields
+      end,
+      updated_at = now()
+    from found
+    where e.id = found.expense_id
+      and e.classification_source not in ('user_override', 'user_category', 'payee_answer', 'matched_transfer')
+      and not e.user_overrides ? 'category'
+      and ((found.is_open and (e.classification_source <> 'payee_history' or e.analytics_class <> found.analytics_class))
+        or (found.has_no_category and found.category is not null))
+  )
+  select coalesce(array_agg(found.expense_id), '{}') into v_moved
+  from found
+  where found.is_open
+    and found.analytics_class in ('transfer_in', 'transfer_out', 'debt_payment', 'loan_disbursement', 'cash_movement');
 
   -- 3. Money moved between two accounts
   select coalesce(array_agg(side.expense_id), '{}'), coalesce(array_agg(side.analytics_class), '{}')
   into v_ids, v_classes
-  from public.own_transfers_v1(p_user_id, p_expense_ids) side;
+  from public.own_transfers_v1(p_user_id, p_expense_ids, v_moved) side;
 
-  -- Both updates check the row itself again: the user may answer meanwhile.
   update public.expenses e
   set analytics_class = matched.analytics_class, classification_source = 'matched_transfer', updated_at = now()
   from unnest(v_ids, v_classes) matched(id, analytics_class)
   where e.id = matched.id
     and e.deleted_at is null
-    and e.classification_source not in ('user_override', 'user_category', 'payee_answer')
-    and (e.classification_source <> 'matched_transfer' or e.analytics_class <> matched.analytics_class);
+    and (e.classification_source <> 'matched_transfer' or e.analytics_class <> matched.analytics_class)
+    and (public.bank_transfer_side_v1(e)).is_free;
 
-  -- What has lost its partner goes back to the bank's word.
-  update public.expenses e
-  set classification_source = 'bank', updated_at = now()
-  where e.user_id = p_user_id
-    and e.provider is not null
-    and e.bank_account_id is not null
-    and e.deleted_at is null
-    and e.classification_source in ('matched_transfer', 'plaid_possible_transfer')
-    and e.id <> all(v_ids);
+  -- What has lost its partner goes back to the bank's word, or the user's.
+  with freed as (
+    update public.expenses e
+    set classification_source = 'bank', updated_at = now()
+    where e.user_id = p_user_id
+      and e.provider is not null
+      and e.bank_account_id is not null
+      and e.deleted_at is null
+      and e.classification_source in ('matched_transfer', 'plaid_possible_transfer')
+      and e.id <> all(v_ids)
+    returning e.id
+  )
+  select array_agg(freed.id) into v_ids from freed;
+  perform public.apply_payee_answers_v1(p_user_id, v_ids);
 end;
 $$;
 
--- After the user has changed what payments are, the other side of a transfer
--- follows at once. While a sync runs, that does it.
+-- After the user has changed what payments are, or has taken that back, the other
+-- side of a transfer follows at once. While a sync runs, that does it.
 create function public.settle_edited_payments_v1(p_expense_ids uuid[])
 returns void
 language plpgsql
@@ -1154,6 +1316,7 @@ begin
     from public.expenses e
     where e.id = any(p_expense_ids) and e.provider is not null and e.user_id is not null
   loop
+    perform public.apply_payee_answers_v1(v_user_id, p_expense_ids);
     if pg_try_advisory_xact_lock(hashtextextended('bank_payments:' || v_user_id::text, 0)) then
       perform public.settle_bank_transactions_v1(v_user_id, p_expense_ids);
     end if;
@@ -1189,6 +1352,8 @@ begin
       else 'bank'
     end,
     classification_review_state = 'not_required',
+    -- Also when it is the same as before (release_bank_payment_v1)
+    classification_reviewed_at = now(),
     updated_at = now()
   where e.id = p_expense_id
     and e.user_id = p_user_id
@@ -1215,7 +1380,10 @@ $$;
 
 -- The user says what the payments of a payee are: this one, the ones that were
 -- listed with it, and every later one. Given again, the answer replaces the one
--- before it. 'provider' takes it back.
+-- before it. 'provider' takes it back, under every name it has got
+-- (apply_payee_answers_v1). 'unknown' leaves them out of the totals, but not what
+-- the user has recorded as well (20261229110100): that only goes when it is the
+-- one the answer was given for, and then for good.
 create or replace function public.set_transaction_analytics_override_group_v1(p_user_id uuid, p_expense_id uuid, p_analytics_class text) returns jsonb
     language plpgsql security definer
     set search_path to ''
@@ -1224,6 +1392,8 @@ declare
   v_class text := lower(trim(coalesce(p_analytics_class, '')));
   v_seed public.expenses%rowtype;
   v_payee text;
+  v_payees text[];
+  v_recorded uuid[] := '{}';
   v_updated_ids uuid[];
 begin
   if auth.uid() is null or auth.uid() <> p_user_id then
@@ -1237,6 +1407,8 @@ begin
     raise exception 'Invalid transaction analytics class' using errcode = '22023';
   end if;
 
+  -- A sync that is running can be giving it another name.
+  perform pg_advisory_xact_lock(hashtextextended('bank_payments:' || p_user_id::text, 0));
   select * into v_seed
   from public.expenses
   where id = p_expense_id and user_id = p_user_id and provider is not null;
@@ -1254,54 +1426,106 @@ begin
 
   v_payee := public.bank_payee_key_v1(v_seed);
   if v_payee is null or v_seed.analytics_direction = 'none' then
+    if v_class = 'unknown' and v_seed.id <> p_expense_id then
+      return jsonb_build_object('updated_count', 0, 'updated_ids', '[]'::jsonb);
+    end if;
     perform public.set_transaction_analytics_override_v1(p_user_id, v_seed.id, v_class);
     return jsonb_build_object('updated_count', 1, 'updated_ids', jsonb_build_array(v_seed.id));
   end if;
+  -- With the names under which this payment was answered before. What is taken back
+  -- can have been said for another one, under the names of that.
+  v_payees := array(
+    select v_payee
+    union
+    select named.payee
+    from public.bank_payee_answers answer
+    left join public.bank_payment_matches held
+      on held.bank_expense_id = answer.expense_id and held.separated_at is null
+    join public.expenses e on e.id = coalesce(held.expense_id, answer.expense_id)
+    join public.bank_payee_answers named
+      on named.expense_id = answer.expense_id
+      and named.household_id is not distinct from answer.household_id
+      and named.direction = answer.direction
+    where answer.user_id = p_user_id
+      and answer.household_id is not distinct from v_seed.household_id
+      and answer.direction = v_seed.analytics_direction
+      and (e.id = v_seed.id or (v_class = 'provider' and v_payee in (answer.payee, public.bank_payee_key_v1(e))))
+  );
+  if v_class <> 'provider' then
+    v_class := public.expense_class_for_direction_v1(v_class, v_seed.analytics_direction);
+  end if;
+  if v_class = 'unknown' then
+    v_recorded := array(
+      select e.id
+      from public.expenses e
+      where e.user_id = p_user_id and e.provider is not null and public.is_recorded_by_user_v1(e)
+    );
+  end if;
+
+  with updated as (
+    update public.expenses e
+    set analytics_class = case
+        when v_class = 'provider' or (e.id = any(v_recorded) and e.id <> p_expense_id) then e.analytics_class
+        else v_class
+      end,
+      classification_source = case
+        when v_class = 'provider' or (e.id = any(v_recorded) and e.id <> p_expense_id) then 'bank'
+        -- Its category would decide otherwise, and the user has answered for it. And
+        -- what they have recorded is left out by an answer of its own alone.
+        when e.id = v_seed.id and (e.user_overrides ? 'category' or e.id = any(v_recorded)) then 'user_override'
+        else 'payee_answer'
+      end,
+      classification_review_state = 'not_required',
+      -- What is pending or hidden was not listed.
+      classification_reviewed_at = case
+        when e.id = v_seed.id or (not e.provider_pending and e.deleted_at is null) then now()
+        when e.classification_source = 'payee_answer' and e.analytics_class = v_class then e.classification_reviewed_at
+      end,
+      classification_reviewed_by = case
+        when e.id = v_seed.id then p_user_id
+        when e.classification_source = 'payee_answer' and e.analytics_class = v_class then e.classification_reviewed_by
+      end,
+      updated_at = now()
+    where e.user_id = p_user_id
+      and e.provider is not null
+      and (e.deleted_at is null or e.deleted_reason = 'bank_account_inactive'
+        -- What an entry holds has an answer of its own, for when they are taken apart.
+        or (e.deleted_reason = 'bank_payment_matched' and e.classification_source = 'payee_answer'))
+      and e.is_recurring is not true
+      and e.household_id is not distinct from v_seed.household_id
+      and e.analytics_direction = v_seed.analytics_direction
+      and (
+        e.id = v_seed.id
+        or (e.classification_source = 'payee_answer' and public.bank_payee_key_v1(e) = any(v_payees))
+        or (v_class <> 'provider'
+          and e.classification_source not in ('user_override', 'user_category', 'payee_answer', 'matched_transfer')
+          and (e.classification_review_state = 'needs_review' or e.analytics_class = v_seed.analytics_class)
+          -- A second copy that 20261229110400 has left is no payment.
+          and not (e.bank_account_id is null and e.analytics_class = 'unknown' and e.classification_version < 3)
+          and public.bank_payee_key_v1(e) = v_payee)
+      )
+      -- What the user has recorded only loses an answer that is replaced.
+      and (e.id = p_expense_id or e.id <> all(v_recorded) or e.classification_source = 'payee_answer')
+    returning e.id, e.deleted_reason
+  )
+  select coalesce(array_agg(updated.id), '{}') into v_updated_ids
+  from updated
+  where updated.deleted_reason is distinct from 'bank_payment_matched';
 
   if v_class = 'provider' then
     delete from public.bank_payee_answers answer
     where answer.user_id = p_user_id
       and answer.household_id is not distinct from v_seed.household_id
       and answer.direction = v_seed.analytics_direction
-      and answer.payee = v_payee;
+      and answer.payee = any(v_payees);
   else
-    v_class := public.expense_class_for_direction_v1(v_class, v_seed.analytics_direction);
     insert into public.bank_payee_answers as answer
       (user_id, household_id, direction, payee, analytics_class, expense_id)
-    values (p_user_id, v_seed.household_id, v_seed.analytics_direction, v_payee, v_class, v_seed.id)
+    select p_user_id, v_seed.household_id, v_seed.analytics_direction, named.payee, v_class, v_seed.id
+    from unnest(v_payees) named(payee)
     on conflict (user_id, direction, payee, coalesce(household_id, '00000000-0000-0000-0000-000000000000'::uuid))
     do update set analytics_class = excluded.analytics_class, expense_id = excluded.expense_id, answered_at = now();
   end if;
-
-  with updated as (
-    update public.expenses e
-    set analytics_class = case when v_class = 'provider' then e.analytics_class else v_class end,
-      classification_source = case
-        when v_class = 'provider' then 'bank'
-        -- Its category would decide otherwise, and the user has answered for it.
-        when e.id = v_seed.id and e.user_overrides ? 'category' then 'user_override'
-        else 'payee_answer'
-      end,
-      classification_review_state = 'not_required',
-      updated_at = now()
-    where e.user_id = p_user_id
-      and e.provider is not null
-      and e.deleted_at is null
-      and e.is_recurring is not true
-      and e.household_id is not distinct from v_seed.household_id
-      and e.analytics_direction = v_seed.analytics_direction
-      and (
-        e.id = v_seed.id
-        or (public.bank_payee_key_v1(e) = v_payee and case
-          when e.classification_source = 'payee_answer' then true
-          when v_class = 'provider' or e.classification_source in ('user_override', 'user_category', 'matched_transfer') then false
-          else e.classification_review_state = 'needs_review' or e.analytics_class = v_seed.analytics_class
-        end)
-      )
-    returning e.id
-  )
-  select coalesce(array_agg(updated.id), '{}') into v_updated_ids from updated;
-
   perform public.settle_edited_payments_v1(v_updated_ids);
 
   return jsonb_build_object(
@@ -1334,7 +1558,9 @@ revoke all on function public.bank_payee_key_v1(public.expenses) from public, an
 revoke all on function public.bank_payment_day_v1(public.expenses) from public, anon, authenticated;
 revoke all on function public.bank_transfer_side_v1(public.expenses) from public, anon, authenticated;
 revoke all on function public.explained_by_payee_v1(uuid, uuid[]) from public, anon, authenticated;
-revoke all on function public.own_transfers_v1(uuid, uuid[]) from public, anon, authenticated;
+revoke all on function public.own_transfers_v1(uuid, uuid[], uuid[]) from public, anon, authenticated;
+revoke all on function public.is_recorded_by_user_v1(public.expenses) from public, anon, authenticated;
+revoke all on function public.apply_payee_answers_v1(uuid, uuid[], boolean) from public, anon, authenticated;
 revoke all on function public.settle_bank_transactions_v1(uuid, uuid[]) from public, anon, authenticated;
 revoke all on function public.settle_edited_payments_v1(uuid[]) from public, anon, authenticated;
 grant execute on function public.settle_edited_payments_v1(uuid[]) to service_role;

@@ -141,6 +141,52 @@ test("two rows that can be one payment are asked about until the user says", asy
   assert.deepEqual(await world.totals(bank.user), { spending: 45 + 46 + 46 + 47 + 47, income: 0 });
 });
 
+test("nobody is asked about what they have recorded or left out themselves", async () => {
+  const items = [41, 42].map((amount) => from("Interac Sam", amount));
+  await world.record(bank.user, 42, { merchant: "Sam", category: null });
+  await world.record(bank.user, 45, { merchant: "Dinner", category: "dining" });
+  const dinner = from("SQ *KIRO 88", 45, { label: "FOOD_AND_DRINK_RESTAURANT" });
+  await bank.sync([...items, dinner]);
+  const list = await ask(bank.user);
+  assert.deepEqual(shown(list.questions), [["Interac Sam", "out", 1, "41 CAD"]]);
+  assert.deepEqual([list.question_count, list.pairs.length], [1, 1]);
+  assert.deepEqual(await world.totals(bank.user), { spending: 41 + 42 + 45 + 45, income: 0 });
+  // The dinner counts once now, whether or not the two are one.
+  await world.ask(bank.user, "set_transaction_analytics_override_v1", bank.user, (await world.row(dinner)).id, "unknown");
+  assert.deepEqual((await ask(bank.user)).pairs, []);
+  assert.deepEqual(await world.totals(bank.user), { spending: 41 + 42 + 45, income: 0 });
+});
+
+test("a payee that was left out is not listed again because of what the user recorded", async () => {
+  const sent = [40, 41].map((amount) => from("To Sam", amount, { label: TO_ACCOUNT }));
+  await world.record(bank.user, 40, { merchant: "Sam", category: null });
+  await bank.sync(sent);
+  assert.deepEqual(shown((await ask(bank.user)).transfers), [["To Sam", "out", 2, "81 CAD"]]);
+  await answer(sent[1], "unknown");
+  for (const _sync of [1, 2]) {
+    const list = await ask(bank.user);
+    assert.deepEqual([list.transfers, list.transfer_count], [[], 0]);
+    await bank.sync();
+  }
+  // The bank calls it something else: what the user recorded counts, without a question.
+  await bank.sync([], { modified: [{ ...sent[0], ...from("To Sam", 40), transaction_id: sent[0].transaction_id }] });
+  assert.deepEqual([(await ask(bank.user)).question_count, await world.totals(bank.user)], [0, { spending: 40, income: 0 }]);
+});
+
+test("what the bank had named before an answer stays, and stays listed when it counts as nothing", async () => {
+  const [open, named] = [from("To Sam", 40), from("To Sam", 41, { label: TO_ACCOUNT })];
+  await bank.sync([open, named]);
+  await answer(open, "consumer_spend");
+  for (const _sync of [1, 2]) {
+    const list = await ask(bank.user);
+    assert.deepEqual([shown(list.questions), shown(list.transfers)], [[], [["To Sam", "out", 1, "41 CAD"]]]);
+    assert.deepEqual(await world.totals(bank.user), { spending: 40, income: 0 });
+    await bank.sync();
+  }
+  await answer(named, "consumer_spend");
+  assert.deepEqual([(await ask(bank.user)).transfers, await world.totals(bank.user)], [[], { spending: 81, income: 0 }]);
+});
+
 test("everybody is asked about their own payments, wherever they are", async () => {
   const owner = (await world.connect()).user;
   const space = await createSpace(world.db, owner, [bank.user]);

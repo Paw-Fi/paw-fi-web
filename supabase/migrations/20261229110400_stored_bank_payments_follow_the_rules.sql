@@ -270,12 +270,13 @@ begin
       or stored.analytics_class = 'unknown'
     );
 
-  -- A copy that counts already, or that the next sync of its bank would count, is
-  -- left out like by an answer of the user.
+  -- A copy that counts already, or that the next sync of its bank or an answer for
+  -- its payee would count, is left out like by an answer of the user.
   update public.expenses e
   set analytics_class = 'unknown', classification_source = 'user_override', updated_at = now()
   where e.id = any(v_copies)
-    and (e.bank_account_id is not null or e.analytics_spending_multiplier <> 0 or e.analytics_counts_toward_income)
+    and (e.bank_account_id is not null or e.analytics_class <> 'unknown'
+      or e.analytics_spending_multiplier <> 0 or e.analytics_counts_toward_income)
     and e.classification_source <> 'user_override'
     and not e.user_overrides ? 'analytics_class';
 

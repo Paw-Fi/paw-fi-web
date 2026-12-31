@@ -40,38 +40,14 @@
 -- import. Saving an entry never waits for this and never fails because of it;
 -- what it leaves is done by the next sync.
 --
--- Additive, no stored row changes here. Rollback: drop the three triggers, the
--- functions and the table of this file, and re-create
--- bank_payment_counts_while_pending_v1 from 20261229110000. Entries that hold a
--- bank payment stay as they are.
+-- Additive, no stored row changes here. Rollback: drop the four triggers and the
+-- functions of this file, and re-create bank_payment_counts_while_pending_v1 from
+-- 20261229110000, which also has the table. Entries that hold a bank payment stay
+-- as they are.
 
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
-
-create table public.bank_payment_matches (
-  expense_id uuid not null references public.expenses (id) on delete cascade,
-  bank_expense_id uuid not null references public.expenses (id) on delete cascade,
-  user_id uuid not null references auth.users (id) on delete cascade,
-  evidence text not null check (evidence in ('payee', 'wallet', 'habit', 'foreign_payee', 'bill', 'user')),
-  bank_was_first boolean not null,
-  -- The entry before it took the bank's payment in.
-  entry jsonb not null,
-  matched_at timestamptz not null default now(),
-  separated_at timestamptz,
-  primary key (expense_id, bank_expense_id)
-);
-comment on table public.bank_payment_matches is
-  'A user''s entry (expense_id) and the bank''s row for the same payment, which is hidden. With separated_at: two payments, unless the user joins them.';
-create unique index bank_payment_matches_entry_key
-  on public.bank_payment_matches (expense_id) where separated_at is null;
-create unique index bank_payment_matches_bank_key
-  on public.bank_payment_matches (bank_expense_id) where separated_at is null;
-create index bank_payment_matches_bank_idx on public.bank_payment_matches (bank_expense_id);
-create index bank_payment_matches_user_idx on public.bank_payment_matches (user_id);
-alter table public.bank_payment_matches enable row level security;
-revoke all on table public.bank_payment_matches from public, anon, authenticated;
-grant select, insert, update, delete on table public.bank_payment_matches to service_role;
 
 -- 20261229110000 with one more case: the user has recorded the payment already,
 -- so it counts before the bank has posted it. Runs as its owner, because the
@@ -395,7 +371,8 @@ $$;
 -- Space, direction and amount, recorded between a day before the purchase and a
 -- day after the bank posted it, or a few days off when it is clear all the same.
 -- evidence is what else speaks for it, null when that is not enough and only the
--- user can tell. p_from and p_to limit it to entries of these days.
+-- user can tell. is_left_out_since: the user left the bank's payment out when the
+-- entry was there already. p_from and p_to limit it to entries of these days.
 create function public.bank_payment_pairs_v1(p_user_id uuid, p_from date default null, p_to date default null)
 returns table (
   own_id uuid,
@@ -405,6 +382,7 @@ returns table (
   is_same_category boolean,
   days integer,
   is_left_out boolean,
+  is_left_out_since boolean,
   is_clear boolean
 )
 language plpgsql
@@ -421,7 +399,9 @@ begin
       coalesce(least(bought.day, posted.day) - 1, posted.day - 5) as from_day, posted.day + 1 as to_day,
       coalesce(public.bank_payee_key_v1(e), e.id::text) as payee_key,
       lower(trim(e.provider_fields ->> 'raw_text')) as words,
-      e.analytics_class = 'unknown' and e.classification_source in ('user_override', 'payee_answer') as is_left_out
+      e.analytics_class = 'unknown' and e.classification_source in ('user_override', 'payee_answer') as is_left_out,
+      coalesce(e.classification_reviewed_at, case when e.classification_source = 'user_override' then timestamptz 'infinity' end)
+        as answered_at
     from public.expenses e
     cross join lateral (select public.bank_payment_day_v1(e) as day) posted
     -- Rows from before 20261229110200 have this day only in the bank's own record.
@@ -462,6 +442,7 @@ begin
     )
   ), own as materialized (
     select e.id, e.household_id, e.type, e.amount_cents, upper(e.currency) as currency, e.category, e.account_id, e.date,
+      e.created_at,
       e.split_group_id is null and e.parent_recurring_id is null and e.original_amount_cents is null as can_convert,
       coalesce(trim(e.merchant), '') = '' and coalesce(trim(e.raw_text), '') = ''
         and coalesce(lower(trim(e.category)), '') in ('', 'uncategorized') as says_nothing,
@@ -529,6 +510,7 @@ begin
       coalesce(lower(trim(own.category)) = lower(trim(bank.category)), false) as is_same_category,
       abs(own.date - bank.day) as days,
       bank.type, bank.amount_cents, bank.currency, bank.date, bank.payee_key, bank.is_left_out,
+      coalesce(bank.is_left_out and bank.answered_at > own.created_at, false) as is_left_out_since,
       bank.bank_account_id
     from near
     join own on own.id = near.own_id
@@ -592,7 +574,7 @@ begin
       )) = 'same'
   )
   select chosen.own_id, chosen.bank_id, chosen.bank_account_id, chosen.evidence, chosen.is_same_category, chosen.days,
-    chosen.is_left_out,
+    chosen.is_left_out, chosen.is_left_out_since,
     -- When two shops charged the same, only the user knows which one the entry is.
     chosen.payee is not distinct from 'same' or chosen.says_nothing
       or min(chosen.payee_key) over choices = max(chosen.payee_key) over choices
@@ -619,7 +601,7 @@ declare
   v_bank public.expenses%rowtype;
   v_wallet uuid;
   v_edits jsonb;
-  v_is_left_out boolean;
+  v_takes_class boolean;
   v_takes_series boolean := false;
 begin
   select * into v_bank
@@ -669,10 +651,15 @@ begin
       then jsonb_build_object('account_id', v_wallet) else '{}'::jsonb end
     || v_bank.user_overrides;
 
-  -- Whoever leaves the bank's row out next to an entry of their own wants the
-  -- payment once, not never: the entry goes on counting as they recorded it.
-  v_is_left_out := v_bank.analytics_class = 'unknown'
-    and v_bank.classification_source in ('user_override', 'payee_answer');
+  -- The user's answer for the bank's row is one for the entry, too, and a transfer
+  -- whose other half is known stays one. Only leaving it out is no answer for the
+  -- entry: that says nothing about what the payment is, and whoever has recorded
+  -- it themselves wants it once, not never. So the entry counts like every other:
+  -- by its category, else by what the bank says, else as recorded.
+  v_takes_class := v_own.classification_source <> 'user_override' and (
+    v_bank.classification_source = 'matched_transfer'
+    or (v_bank.analytics_class <> 'unknown' and v_bank.classification_source in ('user_override', 'payee_answer'))
+  );
 
   -- Before the rows change: a match makes a pending payment count.
   insert into public.bank_payment_matches (expense_id, bank_expense_id, user_id, evidence, bank_was_first, entry)
@@ -695,7 +682,6 @@ begin
       'user_overrides', v_own.user_overrides,
       'provider_fields', v_own.provider_fields,
       'classification_source', v_own.classification_source,
-      'analytics_class', v_own.analytics_class,
       'has_series', v_own.parent_recurring_id is not null
     ));
 
@@ -745,16 +731,17 @@ begin
     merchant = case when v_edits ? 'merchant' then v_edits ->> 'merchant' else v_bank.merchant end,
     raw_text = case when v_edits ? 'raw_text' then v_edits ->> 'raw_text' else v_bank.raw_text end,
     user_overrides = v_own.user_overrides || v_edits,
-    classification_source = case
-      when v_is_left_out or 'user_override' in (v_own.classification_source, v_bank.classification_source)
-        then 'user_override'
-      else v_own.classification_source
+    classification_source = case when v_takes_class then v_bank.classification_source else v_own.classification_source end,
+    analytics_class = case when v_takes_class then v_bank.analytics_class else v_own.analytics_class end,
+    -- An entry without a category gets the bank's. That is no new decision of the
+    -- user, so their answer is written again with it. One that comes with the
+    -- bank's row was not given for the entry.
+    classification_reviewed_at = case
+      when v_own.classification_source = 'user_override' then clock_timestamp()
+      when v_takes_class then v_bank.classification_reviewed_at
     end,
-    analytics_class = case
-      when v_own.classification_source = 'user_override' then v_own.analytics_class
-      when v_is_left_out then case when v_own.type = 'income' then 'income' else 'consumer_spend' end
-      when v_bank.classification_source = 'user_override' then v_bank.analytics_class
-      else v_own.analytics_class
+    classification_reviewed_by = case
+      when v_own.classification_source = 'user_override' then v_own.classification_reviewed_by
     end,
     parent_recurring_id = case when v_takes_series then v_bank.parent_recurring_id else e.parent_recurring_id end,
     scheduled_occurrence_date = case
@@ -798,6 +785,24 @@ create trigger keep_words_of_entry_v1
 before update of provider on public.expenses
 for each row when (old.provider is null and new.provider is not null and old.is_recurring is not true)
 execute function public.keep_words_of_entry_v1();
+
+-- What the user has said about the payee holds for it as well, whatever the way.
+create function public.answer_payee_of_entry_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.apply_payee_answers_v1(new.user_id, array[new.id]);
+  return null;
+end;
+$$;
+
+create trigger answer_payee_of_entry_v1
+after update of provider on public.expenses
+for each row when (old.provider is null and new.provider is not null and new.is_recurring is not true)
+execute function public.answer_payee_of_entry_v1();
 
 -- Gives a split payment another amount: every member keeps their part of it, and
 -- odd hundredths go to the largest remainders, as in
@@ -916,6 +921,8 @@ declare
   v_changed text[];
   v_has_new_payee boolean;
   v_has_new_amount boolean;
+  v_has_answer boolean;
+  v_is_moved boolean;
 begin
   select * into v_match
   from public.bank_payment_matches
@@ -933,6 +940,22 @@ begin
   v_has_new_payee := v_changed && array['merchant_id', 'merchant_structured_name']
     or ('merchant' = any(v_changed) and p_held.merchant is distinct from v_match.entry ->> 'merchant');
   v_has_new_amount := v_changed && array['amount_cents', 'currency'];
+  -- An answer is the entry's own unless it came with the bank's row, or was given
+  -- for another payment of its payee.
+  v_has_answer := case p_held.classification_source
+    when 'user_override' then p_held.classification_reviewed_at > v_match.matched_at
+      or v_match.entry ->> 'classification_source' = 'user_override'
+    when 'payee_answer' then p_held.classification_reviewed_by is not null
+    else false
+  end;
+
+  -- A transfer whose other half is known stays one without the entry, unless the
+  -- user had said something else.
+  select p_held.classification_source = 'matched_transfer'
+    and bank.classification_source <> 'user_override' and bank.classification_reviewed_at is null
+  into v_is_moved
+  from public.expenses bank
+  where bank.id = v_match.bank_expense_id;
 
   if p_reason = 'separated' then
     update public.bank_payment_matches
@@ -1001,16 +1024,7 @@ begin
     end,
     raw_text = case when 'raw_text' = any(v_changed) then e.raw_text else v_match.entry ->> 'raw_text' end,
     user_overrides = v_match.entry -> 'user_overrides',
-    -- So does an answer, also one that was taken back.
-    classification_source = case
-      when 'analytics_class' = any(v_changed) then 'user_override'
-      when e.classification_source <> 'user_override' then 'manual'
-      else v_match.entry ->> 'classification_source'
-    end,
-    analytics_class = case
-      when 'analytics_class' = any(v_changed) then e.analytics_class
-      else v_match.entry ->> 'analytics_class'
-    end,
+    classification_source = case when v_has_answer then 'user_override' else 'manual' end,
     parent_recurring_id = case when v_match.entry ->> 'has_series' = 'true' then e.parent_recurring_id end,
     scheduled_occurrence_date = case
       when v_match.entry ->> 'has_series' = 'true' then e.scheduled_occurrence_date
@@ -1057,6 +1071,8 @@ begin
       when e.user_overrides ? 'raw_text' then e.raw_text
       else coalesce(p_held.provider_fields ->> 'raw_text', e.raw_text)
     end,
+    classification_source = case when v_is_moved then 'matched_transfer' else e.classification_source end,
+    analytics_class = case when v_is_moved then p_held.analytics_class else e.analytics_class end,
     deleted_at = case when p_reason in ('separated', 'deleted') then null else e.deleted_at end,
     deleted_reason = case p_reason
       when 'withdrawn' then 'provider_removed'
@@ -1066,6 +1082,8 @@ begin
     updated_at = clock_timestamp()
   where e.id = v_match.bank_expense_id
     and e.deleted_reason = 'bank_payment_matched';
+  -- The user can have said something about its payee while it was hidden.
+  perform public.apply_payee_answers_v1(p_held.user_id, array[v_match.bank_expense_id], true);
   return v_match.bank_expense_id;
 end;
 $$;
@@ -1094,10 +1112,11 @@ begin
     where pair.evidence is not null and pair.is_clear
     order by array_position(array['payee', 'wallet', 'habit', 'foreign_payee'], pair.evidence),
       pair.is_same_category desc, pair.days,
-      -- Of two that are the same in all of this, the user left out the one that
-      -- they had recorded. Equal ones go to one account first, because the other
-      -- one can be the same, connected twice.
-      pair.is_left_out desc, pair.own_id, pair.bank_account_id, pair.bank_id
+      -- Of two that are the same in all of this, the one the user left out when
+      -- they had recorded it is this one. Else it is the one that counts, and the
+      -- other stays out, as they said. Equal ones go to one account first, because
+      -- the other one can be the same, connected twice.
+      pair.is_left_out_since desc, pair.is_left_out, pair.own_id, pair.bank_account_id, pair.bank_id
   loop
     continue when v_pair.own_id = any(v_taken) or v_pair.bank_id = any(v_taken);
     begin
@@ -1353,6 +1372,7 @@ revoke all on function public.bank_payment_is_free_v1(public.expenses) from publ
 revoke all on function public.bank_payment_pairs_v1(uuid, date, date) from public, anon, authenticated;
 revoke all on function public.merge_bank_payment_v1(uuid, uuid, text, boolean) from public, anon, authenticated;
 revoke all on function public.keep_words_of_entry_v1() from public, anon, authenticated;
+revoke all on function public.answer_payee_of_entry_v1() from public, anon, authenticated;
 revoke all on function public.set_split_expense_amount_v1(uuid, bigint) from public, anon, authenticated;
 revoke all on function public.bills_follow_payments_v1(uuid[]) from public, anon, authenticated;
 revoke all on function public.release_bank_payment_v1(public.expenses, text) from public, anon, authenticated;

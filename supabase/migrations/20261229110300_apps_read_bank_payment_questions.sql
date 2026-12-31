@@ -3,9 +3,11 @@
 -- get_bank_payment_questions_v1 lists what is worth a look among the user's own
 -- bank payments, in Personal ('household_id' null) and every Space they are in.
 -- None of it has to be answered, and everything counts in the meantime:
---   'questions'  payments nobody can explain, one entry per payee;
+--   'questions'  payments nobody can explain, one entry per payee. Not what the
+--                user has recorded as well, which counts as they recorded it;
 --   'pairs'      an entry and a bank payment that can be the same one and are
---                still two: mostly only the amount and the day say so;
+--                still two: mostly only the amount and the day say so. Not when
+--                the user has left the bank's out: they count once either way;
 --   'transfers'  money that was only moved, borrowed or paid back by the word of
 --                the bank, and no own account shows the other side. It counts as
 --                nothing, one entry per payee. What was bought with a card that
@@ -69,7 +71,7 @@ begin
         and e.is_recurring is not true
         and e.provider_pending is not true
         and (e.household_id is null or e.household_id in (select spaces.household_id from spaces))
-        and (e.classification_review_state = 'needs_review'
+        and ((e.classification_review_state = 'needs_review' and not public.is_recorded_by_user_v1(e))
           or (e.classification_source not in (
               'user_override', 'user_category', 'payee_answer', 'matched_transfer', 'ai_category'
             )
@@ -83,6 +85,17 @@ begin
     ), summed as (
       select payments.*, sum(amount_cents) over same_currency as cents, row_number() over same_currency as nth
       from payments
+      -- Nothing of a payee the user has left out is asked again, also not an
+      -- entry of theirs, which stays as it is.
+      where not exists (
+        select 1
+        from public.bank_payee_answers answer
+        where answer.user_id = v_user_id
+          and answer.analytics_class = 'unknown'
+          and answer.household_id is not distinct from payments.household_id
+          and answer.direction = payments.direction
+          and answer.payee = payments.payee
+      )
       window same_currency as (
         partition by is_question, household_id, analytics_class, direction, payee, currency
         rows between unbounded preceding and unbounded following
@@ -127,6 +140,7 @@ begin
           partition by pair.bank_id order by pair.evidence is null, pair.is_same_category desc, pair.days, pair.own_id
         ) as bank_rank
       from public.bank_payment_pairs_v1(v_user_id, current_date - 365, null) pair
+      where not pair.is_left_out
     ), pairs as (
       select own.date, jsonb_build_object(
         'household_id', own.household_id,

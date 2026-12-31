@@ -76,6 +76,11 @@ test("a coin with a code of three letters is no currency", async () => {
 
 test("when time runs out after the payments, they stay, and the next sync does the rest", async () => {
   const long = { date: daysAgo(90) };
+  // What the user has said about a payee holds without any of the later steps.
+  const rent = { name: "To landlord", label: "TRANSFER_OUT_ACCOUNT_TRANSFER", ...long };
+  const [answered, next] = [payment("checking", 7, rent), payment("checking", 8, rent)];
+  await bank.sync([answered]);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(answered)).id, "consumer_spend");
   const own = await world.record(user, 20, { merchant: "Loblaws", ...long });
   const bought = payment("checking", 20, { name: "LOBLAWS 12", ...long });
   // Nothing about these two waits for an answer, so only a look at everything finds them later.
@@ -92,11 +97,11 @@ test("when time runs out after the payments, they stay, and the next sync does t
       raise exception 'canceling statement due to statement timeout' using errcode = 'query_canceled';
     end; $function$`));
   }
-  const reply = await bank.sync([bought, ...moved]);
+  const reply = await bank.sync([bought, ...moved, next]);
   for (const ddl of originals) await world.db.exec(ddl);
-  assert.deepEqual([reply.status, reply.inserted], ["succeeded", 3]);
+  assert.deepEqual([reply.status, reply.inserted], ["succeeded", 4]);
   assert.deepEqual(world.reports, [{ code: "SYNC_PARTLY_DONE", severity: "warning", "entries:57014": 1, "transfers:57014": 1 }]);
-  assert.deepEqual(await world.totals(user), { spending: 40, income: 500 });
+  assert.deepEqual(await world.totals(user), { spending: 40 + 15, income: 500 });
   const flag = async () =>
     (await rows(world.db, "select metadata ->> 'unsettled_from' as day from public.bank_connections where id = $1", [bank.id]))[0].day;
   assert.ok((await flag()) <= long.date);
@@ -104,7 +109,7 @@ test("when time runs out after the payments, they stay, and the next sync does t
   await bank.sync();
   assert.deepEqual(world.reports, []);
   assert.equal((await world.byId(own)).provider_transaction_id, bought.transaction_id);
-  assert.deepEqual(await world.totals(user), { spending: 20, income: 0 });
+  assert.deepEqual(await world.totals(user), { spending: 20 + 15, income: 0 });
   assert.equal(await flag(), null);
 });
 
@@ -329,6 +334,18 @@ test("two payments that name the same pending one are both kept", async () => {
   assert.ok((await live()).some((row) => row.id === id));
 });
 
+test("when the bank says later that two payments are one, what the user has said about it stays", async () => {
+  for (const all of ["", "_group"]) {
+    const link = await world.connect();
+    const [hold, ride] = [payment("checking", 5, { name: "UBER", pending: true }), payment("checking", 5, { name: "UBER TRIP" })];
+    await link.sync([hold, ride]);
+    await world.ask(link.user, `set_transaction_analytics_override${all}_v1`, link.user, (await world.row(hold)).id, "unknown");
+    await link.sync([], { modified: [{ ...ride, pending_transaction_id: hold.transaction_id }], removed: [hold] });
+    assert.equal((await live(link.user)).length, 1);
+    assert.deepEqual(await world.totals(link.user), { spending: 0, income: 0 });
+  }
+});
+
 test("a pending payment that vanishes is not taken for one of another shop, day or amount", async () => {
   const pending = [1, 2, 3].map((index) => payment("checking", 10, { ...PENDING, name: `Shop ${"ABC"[index - 1]}lpha` }));
   await bank.sync(pending);
@@ -517,6 +534,60 @@ test("an account that is not shared for a while hides its payments and brings th
   await bank.sync();
   assert.deepEqual(await world.totals(user), { spending: 30, income: 0 });
   assert.equal((await world.row(card)).category, "gifts");
+});
+
+test("what the bank takes back while an account is not shared does not come back with it", async () => {
+  const [hold, bought] = [payment("card", 20, { pending: true }), payment("card", 30)];
+  const booked = payment("card", 40, { name: "Metro", pending: true });
+  await bank.sync([hold, bought, booked]);
+  await edit((await world.row(booked)).id, { category: "gifts" });
+  await bank.choose("checking", "savings");
+  await bank.sync();
+  // One is posted, without the bank saying that it is the pending one.
+  const posted = payment("card", 40, { name: "Metro" });
+  await bank.sync([posted], { removed: [hold, bought, booked] });
+  await bank.choose("checking", "savings", "card");
+  for (const _sync of [1, 2]) {
+    await bank.sync();
+    assert.deepEqual((await live()).map((row) => [row.amount_cents, row.category]), [[4000, "gifts"]]);
+    assert.deepEqual(await world.totals(user), { spending: 40, income: 0 });
+  }
+});
+
+test("the payments of an account that is shared again are what the user says about their payees by now", async () => {
+  const text = { name: "To landlord", label: "TRANSFER_OUT_ACCOUNT_TRANSFER", date: daysAgo(90) };
+  const [here, there] = [payment("checking", 10, text), payment("savings", 20, text)];
+  const kept = payment("savings", 30, { ...text, name: "To Sam" });
+  await bank.sync([here, there, kept]);
+  const answer = async (item, value) =>
+    world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(item)).id, value);
+  await answer(here, "consumer_spend");
+  await answer(kept, "consumer_spend");
+  await bank.choose("checking", "card");
+  await bank.sync();
+  assert.deepEqual(await world.totals(user), { spending: 10, income: 0 });
+  await answer(here, "provider");
+  // Also of one that arrives meanwhile
+  await bank.sync([payment("savings", 40, { ...text, name: "To Sam" })]);
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+  await bank.choose("checking", "savings", "card");
+  for (const _sync of [1, 2]) {
+    await bank.sync();
+    assert.deepEqual(await world.totals(user), { spending: 70, income: 0 });
+  }
+});
+
+test("what is said about a payee while an account is not shared holds for its payments as long as they have that name", async () => {
+  const [here, there] = [payment("checking", 10, { name: "Interac Sam" }), payment("savings", 20, { name: "Interac Sam" })];
+  await bank.sync([here, there]);
+  await bank.choose("checking", "card");
+  await bank.sync();
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(here)).id, "transfer_out");
+  await bank.choose("checking", "savings", "card");
+  await bank.sync();
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+  await bank.sync([], { modified: [{ ...there, name: "Interac Mia" }] });
+  assert.deepEqual(await world.totals(user), { spending: 20, income: 0 });
 });
 
 test("what an account had to say while it was not shared arrives once it is shared again", async () => {

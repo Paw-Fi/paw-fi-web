@@ -434,14 +434,15 @@ begin
         coalesce(e.provider_fields ->> 'raw_text', e.raw_text) as raw_text,
         public.bank_payment_day_v1(e) as day,
         e.raw_provider_payload ->> 'amount' like '-%' as is_in,
-        e.deleted_at is null as is_removed_now,
+        e.deleted_at is null or e.deleted_reason = 'bank_account_inactive' as is_removed_now,
         e.deleted_at is not null and e.deleted_reason = 'user_deleted' as is_deleted
       from public.expenses e
       where e.user_id = p_user_id
         and e.provider = 'plaid'
         and e.provider_pending
         and e.bank_account_id::text in (select sent.account from sent)
-        and ((e.provider_transaction_id = any(p_removed_ids) and (e.deleted_at is null or e.deleted_reason = 'user_deleted'))
+        and ((e.provider_transaction_id = any(p_removed_ids)
+            and (e.deleted_at is null or e.deleted_reason in ('user_deleted', 'bank_account_inactive')))
           or (e.deleted_reason = 'provider_removed'
             and e.provider_deleted_at > now() - interval '14 days'
             and not e.user_overrides ?| array['amount_cents', 'currency', 'date']))
@@ -507,7 +508,10 @@ create function public.store_bank_payment_v1(
   p_generation integer,
   p_payment jsonb,
   out expense_id uuid,
-  out outcome text
+  out outcome text,
+  -- Not only a detail is new: the payment is, or it is posted now, is back, or the
+  -- bank gives it another name or type.
+  out is_news boolean
 )
 language plpgsql
 set search_path = ''
@@ -556,7 +560,7 @@ begin
         select 1 from public.bank_payment_matches held where held.expense_id = e.id and held.separated_at is null
       ) desc,
       e.split_group_id is not null desc,
-      e.user_overrides <> '{}'::jsonb or e.classification_source = 'user_override'
+      e.user_overrides <> '{}'::jsonb or e.classification_source = 'user_override' or e.classification_reviewed_at is not null
         or e.receipt_image_url is not null or e.parent_recurring_id is not null desc,
       e.deleted_at is null desc,
       e.id = v_old.id desc
@@ -668,6 +672,7 @@ begin
     )
     returning id into expense_id;
     outcome := 'inserted';
+    is_news := true;
     return;
   end if;
 
@@ -675,6 +680,7 @@ begin
   if v_old.provider_transaction_id = v_id and not v_returns and v_old.classification_version >= 3
     and v_old.provider_fields - array['recurring_reconciliation', 'ai_checked_at'] = v_bank then
     outcome := 'unchanged';
+    is_news := false;
     return;
   end if;
   if v_old.provider_fields ? 'recurring_reconciliation' then
@@ -718,7 +724,14 @@ begin
     end,
     provider_deleted_at = case when v_returns then null else e.provider_deleted_at end,
     updated_at = now()
-  where e.id = v_old.id;
+  where e.id = v_old.id
+  returning v_returns or v_old.provider_pending
+    or (e.provider_fields ->> 'merchant', e.provider_fields ->> 'raw_text', e.analytics_class, e.analytics_direction)
+      is distinct from (
+        v_old.provider_fields ->> 'merchant', v_old.provider_fields ->> 'raw_text', v_old.analytics_class,
+        v_old.analytics_direction
+      )
+  into is_news;
 
   if v_old.split_group_id is not null and v_old.amount_cents <> v_cents
     and upper(v_old.currency) = v_currency and not v_edits ? 'amount_cents' then
@@ -758,9 +771,11 @@ declare
   v_alone_until integer := 0;
   v_stored record;
   v_part_changed uuid[];
+  v_part_news uuid[];
   v_part_new integer[];
   v_part_updated integer;
   v_changed uuid[] := '{}';
+  v_news uuid[] := '{}';
   v_new integer[] := '{}';
   v_updated integer := 0;
   v_removed integer := 0;
@@ -1096,6 +1111,7 @@ begin
     v_last := case when v_place <= v_alone_until then v_place else least(v_place + 499, cardinality(v_payments)) end;
     begin
       v_part_changed := '{}';
+      v_part_news := '{}';
       v_part_new := '{}';
       v_part_updated := 0;
       for v_index in v_place..v_last loop
@@ -1111,13 +1127,18 @@ begin
         if v_stored.outcome <> 'unchanged' then
           v_part_changed := v_part_changed || v_stored.expense_id;
         end if;
+        if v_stored.is_news then
+          v_part_news := v_part_news || v_stored.expense_id;
+        end if;
         if v_stored.outcome = 'inserted' then
           v_part_new := v_part_new || v_index;
         elsif v_stored.outcome = 'updated' then
           v_part_updated := v_part_updated + 1;
         end if;
       end loop;
+      perform public.apply_payee_answers_v1(p_user_id, v_part_news, true);
       v_changed := v_changed || v_part_changed;
+      v_news := v_news || v_part_news;
       v_new := v_new || v_part_new;
       v_updated := v_updated + v_part_updated;
       v_place := v_last + 1;
@@ -1139,7 +1160,8 @@ begin
     end;
   end loop;
 
-  -- What the bank took back. An entry of the user that held the payment stays.
+  -- What the bank took back, also while its account is not shared. An entry of the
+  -- user that held the payment stays.
   for v_row in
     select e.*
     from public.expenses e
@@ -1147,7 +1169,7 @@ begin
       and e.provider = 'plaid'
       and e.bank_account_id = any(p_removed_bank_account_ids)
       and e.provider_transaction_id = any(v_removed_ids)
-      and e.deleted_at is null
+      and (e.deleted_at is null or e.deleted_reason = 'bank_account_inactive')
     order by e.id
     for update
   loop
@@ -1223,13 +1245,17 @@ begin
     end;
   end if;
 
-  -- 7. Transfers and answered payees
+  -- 7. Transfers, and what other payments of a payee say. One that was stored
+  -- later can have brought an answer for the name of another. The same days and
+  -- changes as in step 5.
   begin
+    perform public.apply_payee_answers_v1(p_user_id, v_news);
     perform public.settle_bank_transactions_v1(p_user_id, case
       when v_unsettled_from is null then v_changed || v_matched || array(
         select e.id
         from public.expenses e
-        where e.user_id = p_user_id and e.provider = 'plaid' and e.date >= v_now::date - 30
+        where e.user_id = p_user_id and e.provider = 'plaid'
+          and (e.date >= v_now::date - 30 or e.updated_at > v_connection.last_successful_sync_at - interval '1 hour')
       )
     end);
   exception when query_canceled or others then

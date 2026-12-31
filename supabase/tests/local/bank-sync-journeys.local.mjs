@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { client } from "./actors.mjs";
-import { withOpenFixtureTransaction } from "./contention.mjs";
+import { overlapWrites, withOpenFixtureTransaction } from "./contention.mjs";
 import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 
@@ -1370,4 +1370,44 @@ test("regression: what the user saves, edits and answers during a sync stands, a
   assert.deepEqual(await sqlJson(`select analytics_class as class, classification_source as source, count(*)::int as count from public.expenses
     where user_id = ${literal(owner.id)} and raw_text = 'Synthetic Landlord' and is_recurring is not true group by 1, 2 order by 3`),
   [{ class: "consumer_spend", source: "payee_answer", count: rent.length }]);
+});
+
+test("regression: an answer taken back while a sync gives its payment another name is gone for both names", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk } = bankItem();
+  const club = (id, name, amount) => spend(id, chk, amount, daysAgo(5), { primary: "OTHER", detailed: "OTHER_OTHER", confidence: "LOW", name });
+  item.page({ added: [club("c1", "Synthetic Club", 40)] });
+  const { connectionId } = await connect(owner, item);
+  const [{ id }] = await plaidRows(owner.id);
+  const say = async (value) => {
+    const { error } = await owner.client.rpc("set_transaction_analytics_override_group_v1", {
+      p_user_id: owner.id, p_expense_id: id, p_analytics_class: value,
+    });
+    assert.equal(error, null, JSON.stringify(error));
+  };
+  const counted = async () => (await sqlJson(`select provider_transaction_id as txn, analytics_spending_multiplier::int as multiplier,
+    classification_source = 'payee_answer' as is_answered from public.expenses
+    where user_id = ${literal(owner.id)} and deleted_at is null order by 1`)).map(({ txn: name, multiplier, is_answered: isAnswered }) => [name, multiplier, isAnswered]);
+  await say("unknown");
+  assert.deepEqual(await counted(), [["c1", 0, true]]);
+
+  // What a sync does with a new name, held open until the user's request waits for it.
+  const before = await deadlocks();
+  await overlapWrites(`
+    with running as materialized (
+      select id, pg_advisory_xact_lock(hashtextextended('bank_payments:' || user_id, 0))
+      from public.expenses where id = :'fixture_id'
+    )
+    update public.expenses e
+    set raw_text = 'Synthetic Club Two', provider_fields = e.provider_fields || '{"raw_text": "Synthetic Club Two"}'
+    from running where e.id = running.id
+    returning e.id;
+    select public.apply_payee_answers_v1(user_id, array[id], true) from public.expenses where id = :'fixture_id';
+  `, id, [() => say("provider")]);
+  assert.equal(await deadlocks(), before);
+  assert.deepEqual(await counted(), [["c1", 1, false]]);
+  item.page({ added: [club("c2", "Synthetic Club", 41), club("c3", "Synthetic Club Two", 42)], modified: [club("c1", "Synthetic Club Two", 40)] });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.deepEqual(await counted(), [["c1", 1, false], ["c2", 1, false], ["c3", 1, false]]);
 });

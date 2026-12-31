@@ -664,9 +664,14 @@ test("the user's answer and category survive the match, on either row", async ()
   assert.equal((await world.byId(own)).analytics_class, "debt_payment");
 });
 
+/** "Doesn't count", for this payment only. */
+const leaveOut = async (item, owner = user) =>
+  world.ask(owner, "set_transaction_analytics_override_v1", owner, (await world.row(item)).id, "unknown");
+/** The same, for similar payments too. */
+const leaveOutPayee = async (id, owner = user) =>
+  world.ask(owner, "set_transaction_analytics_override_group_v1", owner, id, "unknown");
+
 test("who leaves out what the bank sent and records it themselves has it once", async () => {
-  const leaveOut = async (item) =>
-    world.ask(user, "set_transaction_analytics_override_v1", user, (await world.row(item)).id, "unknown");
   const [shop, wage] = [payment("checking", 71, { ...SHOP, name: "Loblaws" }), payment("checking", -500, { name: "Tutoring" })];
   await bank.sync([shop, wage]);
   await leaveOut(shop);
@@ -700,27 +705,380 @@ test("who leaves out what the bank sent and records it themselves has it once", 
 test("who leaves out a payee and records some of its payments has these once", async () => {
   const [filed, bare, next] = [40, 41, 42].map((amount) => payment("checking", amount, { name: "Interac Sam" }));
   await bank.sync([filed, bare]);
-  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(filed)).id, "unknown");
+  await leaveOutPayee((await world.row(filed)).id);
   await isOne(await world.record(user, 40, { merchant: "Sam", category: "family" }), filed, "payee");
   await isOne(await world.record(user, 41, { merchant: "Sam", category: null }), bare, "payee");
+  // The next ones stay out, also under the name the bank gives a recorded one.
+  const renamed = payment("checking", 44, { name: "Interac Sam Lee" });
   await bank.sync([next]);
-  assert.deepEqual(decision(await world.row(next)), ["unknown", "nothing", "not_required"]);
+  await bank.sync([renamed], { modified: [{ ...filed, name: "Interac Sam Lee" }] });
+  for (const item of [next, renamed]) assert.deepEqual(decision(await world.row(item)), ["unknown", "nothing", "not_required"]);
   assert.deepEqual(await world.totals(user), { spending: 40 + 41, income: 0 });
+  // The apps hear only of what they show.
+  const { id } = await world.row(next);
+  assert.deepEqual((await leaveOutPayee(id)).updated_ids, [id]);
 });
 
-test("of two equal payments, the one the user left out goes into their entry", async () => {
-  // Two rides on one day. One was written down, but not where it was.
-  const rides = [3.1, 3.2, 3.3, 3.4, 3.5].flatMap((fare) => [fare, fare]).map((fare) => payment("checking", fare, { name: "Bus 7" }));
-  await bank.sync(rides);
-  for (const [index, ride] of rides.entries()) {
-    if (index % 2) continue;
-    const own = await world.record(user, ride.amount, { raw_text: "downtown" });
-    await areTwo(own, ride);
-    await world.ask(user, "set_transaction_analytics_override_v1", user, (await world.row(ride)).id, "unknown");
-    await world.db.query("update public.expenses set merchant = 'Bus 7' where id = $1", [own]);
+test("leaving out a payee leaves alone what the user recorded, whichever came first", async () => {
+  for (const [sign, once] of [[1, { spending: 43, income: 0 }], [-1, { spending: 0, income: 43 }]]) {
+    for (const category of [null, "uncategorized", "family"]) {
+      for (const isBankFirst of [true, false]) {
+        const link = await world.connect();
+        const [known, item] = [40, 43].map((amount) => payment("checking", sign * amount, { name: "Interac Sam" }));
+        await link.sync([known]);
+        await leaveOutPayee((await world.row(known)).id, link.user);
+        if (isBankFirst) await link.sync([item]);
+        const own = await world.record(link.user, sign * 43, { merchant: "Sam", category });
+        if (!isBankFirst) await link.sync([item]);
+        await isOne(own, item, "payee");
+        await link.sync();
+        assert.deepEqual(await world.totals(link.user), once, `${category}, ${isBankFirst ? "the bank" : "the entry"} first`);
+      }
+    }
   }
+});
+
+test("an entry goes on counting when its payment is posted under a name that was left out", async () => {
+  const coffee = (amount, fields) => payment("checking", amount, { name: "STARBUCKS 1234", label: "FOOD_AND_DRINK_COFFEE", ...fields });
+  const known = coffee(4);
+  await bank.sync([known]);
+  await leaveOutPayee((await world.row(known)).id);
+  // Apple Pay, with AI off
+  const own = await world.record(user, 5.5, { merchant: "Starbucks", category: "uncategorized" });
+  const pending = coffee(5.5, { name: "STARBUCKS", pending: true });
+  await bank.sync([pending]);
+  await isOne(own, pending, "payee");
+  assert.deepEqual(await world.totals(user), { spending: 5.5, income: 0 });
+  const posted = coffee(5.5, { pending_transaction_id: pending.transaction_id });
+  await bank.sync([posted], { removed: [pending] });
+  await isOne(own, posted, "payee");
+  assert.deepEqual(await world.totals(user), { spending: 5.5, income: 0 });
+});
+
+test("a card bill and money put aside, left out and recorded without a category, still count as nothing", async () => {
+  for (const isLeftOut of [false, true]) {
+    const link = await world.connect();
+    const bill = { name: "AMEX EPAYMENT", label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" };
+    const [paid, saved] = [payment("checking", 500, bill), payment("checking", 300, { name: "EB TO SAV" })];
+    await link.sync([
+      payment("card", 500, { name: "Hotel", label: "TRAVEL_LODGING" }), paid, payment("card", -500, bill),
+      saved, payment("savings", -300, { name: "EB FROM CHQ" }),
+    ]);
+    if (isLeftOut) for (const item of [paid, saved]) await leaveOut(item, link.user);
+    const own = [];
+    for (const [amount, merchant] of [[500, "Amex epayment"], [300, "EB to sav"]]) {
+      own.push(await world.record(link.user, amount, { merchant, category: null }));
+    }
+    await isOne(own[0], paid, "payee");
+    await isOne(own[1], saved, "payee");
+    await link.sync();
+    assert.deepEqual(await world.totals(link.user), { spending: 500, income: 0 }, `left out: ${isLeftOut}`);
+  }
+});
+
+test("what was recorded after the list was read goes on counting, unless the entry itself is left out", async () => {
+  const [listed, other] = [43, 44].map((amount) => payment("checking", amount, { name: "Interac Sam" }));
+  const nameless = payment("checking", 90, { name: "" });
+  await bank.sync([listed, other, nameless]);
+  const [listedId, otherId, namelessId] = await Promise.all([listed, other, nameless].map(async (item) => (await world.row(item)).id));
+  const own = await world.record(user, 43, { merchant: "Sam", category: null });
+  await isOne(own, listed, "payee");
+  await isOne(await world.record(user, 90, { category: null, account_id: (await bank.wallet("checking")).id }), nameless, "wallet");
+  assert.deepEqual((await leaveOutPayee(listedId)).updated_ids, [otherId]);
+  assert.deepEqual((await leaveOutPayee(namelessId)).updated_ids, []);
+  assert.deepEqual(await world.totals(user), { spending: 43 + 90, income: 0 });
+
+  assert.deepEqual((await leaveOutPayee(own)).updated_ids.toSorted(), [own, otherId].toSorted());
+  await bank.sync([], { modified: [{ ...listed, name: "Interac Sam 2" }] });
+  assert.deepEqual(await world.totals(user), { spending: 90, income: 0 });
+});
+
+test("an entry the user left out stays out when the bank's payment is taken apart from it, or taken back", async () => {
+  const either = [false, true];
+  const ways = either.flatMap((isPaymentLeftOut) => either.flatMap((isForPayee) =>
+    either.flatMap((isWithdrawn) => ["groceries", null].map((category) => ({ isPaymentLeftOut, isForPayee, isWithdrawn, category })))));
+  for (const way of ways) {
+    const { isPaymentLeftOut, isForPayee, isWithdrawn, category } = way;
+    const link = await world.connect();
+    const item = payment("checking", 71, { ...SHOP, name: "Loblaws" });
+    await link.sync([item]);
+    if (isPaymentLeftOut) await leaveOut(item, link.user);
+    const own = await world.record(link.user, 71, { merchant: "Loblaws", category });
+    await isOne(own, item, "payee");
+    await (isForPayee ? leaveOutPayee(own, link.user) : leaveOut(item, link.user));
+    assert.deepEqual(await world.totals(link.user), { spending: 0, income: 0 });
+    if (isWithdrawn) await link.sync([], { removed: [item] });
+    else await world.ask(link.user, "separate_bank_payment_v1", own);
+    await link.sync();
+    // Taken apart, the bank's payment is what it was before.
+    const counts = isWithdrawn || isPaymentLeftOut || isForPayee ? 0 : 71;
+    assert.deepEqual(await world.totals(link.user), { spending: counts, income: 0 }, JSON.stringify(way));
+  }
+});
+
+test("an entry the user left out stays out, whatever they say about its payee afterwards", async () => {
+  for (const category of ["family", null]) {
+    for (const then of ["unknown", "consumer_spend", "provider"]) {
+      const link = await world.connect();
+      const [held, other] = [40, 41].map((amount) => payment("checking", amount, { name: "Interac Sam" }));
+      await link.sync([held, other]);
+      const own = await world.record(link.user, 40, { merchant: "Sam", category });
+      await leaveOutPayee(own, link.user);
+      await world.ask(link.user, "set_transaction_analytics_override_group_v1", link.user, (await world.row(other)).id, then);
+      for (const _sync of [1, 2]) {
+        assert.deepEqual(await world.totals(link.user), { spending: then === "unknown" ? 0 : 41, income: 0 }, `${category}, ${then}`);
+        await link.sync([], { modified: [{ ...held, name: "Interac Sam 2" }] });
+      }
+    }
+  }
+});
+
+test("what the user said about an entry before the bank had its payment stays with the entry", async () => {
+  for (const category of ["groceries", null]) {
+    for (const value of ["transfer_out", "unknown", "consumer_spend"]) {
+      const link = await world.connect();
+      const counts = value === "consumer_spend" ? 72 : 0;
+      const isStill = async (spending) => {
+        for (const _sync of [1, 2]) {
+          assert.deepEqual([(await world.byId(own)).analytics_class, await world.totals(link.user)], [value, { spending, income: 0 }], `${category} ${value}`);
+          await link.sync();
+        }
+      };
+      const own = await world.record(link.user, 72, { merchant: "Loblaws", category });
+      await world.ask(link.user, "set_transaction_analytics_override_v1", link.user, own, value);
+      const item = payment("checking", 72, { ...SHOP, name: "Loblaws" });
+      await link.sync([item]);
+      await isOne(own, item, "payee");
+      await isStill(counts);
+      // Two payments now, and the other one is a purchase.
+      const { bank_expense_id: other } = await world.ask(link.user, "separate_bank_payment_v1", own);
+      await isStill(counts + 72);
+      await world.ask(link.user, "join_bank_payment_v1", own, other);
+      await isStill(counts);
+      // Also when they have said the same about the other one.
+      await world.ask(link.user, "separate_bank_payment_v1", own);
+      await world.ask(link.user, "set_transaction_analytics_override_v1", link.user, other, value);
+      await world.ask(link.user, "join_bank_payment_v1", own, other);
+      await isStill(counts);
+      await world.ask(link.user, "separate_bank_payment_v1", own);
+      await isStill(counts * 2);
+    }
+  }
+});
+
+test("the payment that comes back for a deleted entry is what the user says about its payee by now", async () => {
+  for (const [first, then, expected] of [["unknown", "provider", 81], ["provider", "unknown", 0]]) {
+    // Too long ago for a sync to look at them again.
+    const [held, other] = [40, 41].map((amount) => payment("checking", amount, { ...SHOP, name: "Loblaws", date: daysAgo(60) }));
+    const link = await world.connect();
+    await link.sync([held, other]);
+    const say = async (value) =>
+      world.ask(link.user, "set_transaction_analytics_override_group_v1", link.user, (await world.row(other)).id, value);
+    await say(first);
+    const own = await world.record(link.user, 40, { merchant: "Loblaws", date: daysAgo(60) });
+    await isOne(own, held, "payee");
+    await say(then);
+    const reply = await world.call("delete-expense", { expenseId: own }, link.user);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    for (const _sync of [1, 2]) {
+      assert.deepEqual(await world.totals(link.user), { spending: expected, income: 0 }, `${first}, then ${then}`);
+      await link.sync();
+    }
+  }
+});
+
+test("what the user has said about a bank payment holds for the entry they record of it, also when it was about similar ones", async () => {
+  const text = { name: "Online transfer", label: "TRANSFER_OUT_ACCOUNT_TRANSFER" };
+  const say = async (item, value) =>
+    world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(item)).id, value);
+  const [rent, hold] = [payment("checking", 500, text), payment("checking", 5, { ...text, name: "Transfer", pending: true })];
+  await bank.sync([rent, payment("savings", -500, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" }), hold]);
+  await say(rent, "consumer_spend");
+  // A later answer gets the same name.
+  await say(hold, "unknown");
+  await bank.sync([payment("checking", 5, { ...text, pending_transaction_id: hold.transaction_id })], { removed: [hold] });
+  const own = await world.record(user, 500, { merchant: "Online transfer", category: null });
+  for (const _sync of [1, 2]) {
+    await isOne(own, rent, "payee");
+    assert.deepEqual(await world.totals(user), { spending: 500, income: 0 });
+    await bank.sync();
+  }
+  // It was not given for the entry.
+  await say(rent, "debt_payment");
+  await world.ask(user, "separate_bank_payment_v1", own);
+  await world.ask(user, "join_bank_payment_v1", own, (await world.row(rent)).id);
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+});
+
+test("an entry taken apart from its payment keeps no answer that was given for another payment", async () => {
+  const sam = (amount, fields) => payment("checking", amount, { name: "Interac Sam", ...fields });
+  const answer = (id, value) => world.ask(user, "set_transaction_analytics_override_group_v1", user, id, value);
+  const pending = sam(40, { pending: true });
+  await bank.sync([pending]);
+  const own = await world.record(user, 40, { merchant: "Sam", category: null });
+  await answer(own, "consumer_spend");
+  // The bank posts it under another name, and another payment of that name is answered.
+  const [posted, other] = [sam(40, { name: "Interac Sam Lee", pending_transaction_id: pending.transaction_id }), sam(41, { name: "Interac Sam Lee" })];
+  await bank.sync([posted, other], { removed: [pending] });
+  await answer((await world.row(other)).id, "transfer_out");
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+  await world.ask(user, "separate_bank_payment_v1", own);
+  assert.deepEqual([(await world.byId(own)).analytics_class, (await world.row(posted)).analytics_class], ["consumer_spend", "transfer_out"]);
+  assert.deepEqual(await world.totals(user), { spending: 40, income: 0 });
+
+  // One that was given for the entry stays, although it was about similar payments,
+  // too, and the same was said again about one of them.
+  const [lent, again] = [50, 51].map((amount) => payment("checking", amount, { name: "Interac Mia" }));
+  await bank.sync([lent, again]);
+  const entry = await world.record(user, 50, { merchant: "Mia", category: null });
+  await answer(entry, "transfer_out");
+  await answer((await world.row(again)).id, "transfer_out");
+  await world.ask(user, "separate_bank_payment_v1", entry);
+  assert.deepEqual([(await world.byId(entry)).analytics_class, (await world.row(lent)).analytics_class], ["transfer_out", "transfer_out"]);
+});
+
+test("an answer for the entry is its own, also when the bank's payment had the same", async () => {
+  for (const [givenFirst, givenAgain] of ["", "_group"].flatMap((first) => [null, "", "_group"].map((again) => [first, again]))) {
+    const link = await world.connect();
+    const item = payment("checking", 71, { ...SHOP, name: "Loblaws" });
+    await link.sync([item]);
+    const say = (id, all = "") =>
+      world.ask(link.user, `set_transaction_analytics_override${all}_v1`, link.user, id, "transfer_out");
+    await say((await world.row(item)).id, givenFirst);
+    const own = await world.record(link.user, 71, { merchant: "Loblaws", category: null });
+    await isOne(own, item, "payee");
+    if (givenAgain !== null) await say(own, givenAgain);
+    assert.deepEqual(await world.totals(link.user), { spending: 0, income: 0 });
+    await world.ask(link.user, "separate_bank_payment_v1", own);
+    assert.deepEqual(await world.totals(link.user), { spending: givenAgain === null ? 71 : 0, income: 0 }, `${givenFirst} ${givenAgain}`);
+  }
+});
+
+test("a transfer to another own account stays one when the entry that held it goes", async () => {
+  // Also when the user has said before that this payee's payments count.
+  for (const [isDeleted, isAnswered] of [[true, false], [false, false], [true, true]]) {
+    const link = await world.connect();
+    const [bought, moved] = [1, 300].map((amount) => payment("checking", amount, { name: "Interac savings" }));
+    await link.sync([bought]);
+    if (isAnswered) {
+      await world.ask(link.user, "set_transaction_analytics_override_group_v1", link.user, (await world.row(bought)).id, "consumer_spend");
+    }
+    await link.sync([moved]);
+    const own = await world.record(link.user, 300, { merchant: "Interac savings", category: null });
+    await link.sync([payment("savings", -300, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" })]);
+    assert.deepEqual([(await isOne(own, moved, "payee")).analytics_class, await world.totals(link.user)], ["transfer_out", { spending: 1, income: 0 }]);
+    if (isDeleted) {
+      const reply = await world.call("delete-expense", { expenseId: own }, link.user);
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    } else await world.ask(link.user, "separate_bank_payment_v1", own);
+    for (const _sync of [1, 2]) {
+      assert.equal((await world.row(moved)).analytics_class, "transfer_out");
+      assert.deepEqual(await world.totals(link.user), { spending: isDeleted ? 1 : 301, income: 0 }, `${isDeleted} ${isAnswered}`);
+      await link.sync();
+    }
+  }
+});
+
+test("what comes back with an answer that is not its own is a known transfer again with the next sync, however old it is", async () => {
+  const old = { date: daysAgo(60) };
+  const moved = payment("checking", 300, { name: "Interac savings", ...old });
+  await bank.sync([moved]);
+  const own = await world.record(user, 300, { merchant: "Interac savings", category: null, ...old });
+  await bank.sync([payment("savings", -300, { label: "TRANSFER_IN_ACCOUNT_TRANSFER", ...old })]);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, own, "consumer_spend");
+  assert.deepEqual(await world.totals(user), { spending: 300, income: 0 });
+  // The user said it of their entry, and has deleted that.
+  const reply = await world.call("delete-expense", { expenseId: own }, user);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
   await bank.sync();
-  assert.deepEqual(await world.totals(user), { spending: 2 * 16.5, income: 0 });
+  assert.equal((await world.row(moved)).analytics_class, "transfer_out");
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+});
+
+test("an entry that takes in a known transfer is one, whatever the user has said about its payee since", async () => {
+  const link = await world.connect();
+  const text = { name: "Online transfer", label: "TRANSFER_OUT_ACCOUNT_TRANSFER" };
+  const [moved, rent] = [payment("checking", 320, text), payment("checking", 321, text)];
+  await link.sync([moved, rent, payment("savings", -320)]);
+  // This entry was there before the answer.
+  const own = await world.record(link.user, 320, { merchant: "Online transfer", category: null });
+  await world.ask(link.user, "separate_bank_payment_v1", own);
+  await world.ask(link.user, "set_transaction_analytics_override_group_v1", link.user, (await world.row(rent)).id, "consumer_spend");
+  await world.ask(link.user, "join_bank_payment_v1", own, (await world.row(moved)).id);
+  for (const _sync of [1, 2]) {
+    assert.equal((await isOne(own, moved, "user")).analytics_class, "transfer_out");
+    assert.deepEqual(await world.totals(link.user), { spending: 321, income: 0 });
+    await link.sync();
+  }
+});
+
+test("a payment that was left out is left out again once the entry that held it goes", async () => {
+  for (const [isForPayee, source] of [[false, "user_override"], [true, "payee_answer"]]) {
+    const link = await world.connect();
+    const moved = payment("checking", 310, { name: "Interac savings" });
+    await link.sync([moved]);
+    await (isForPayee ? leaveOutPayee((await world.row(moved)).id, link.user) : leaveOut(moved, link.user));
+    const own = await world.record(link.user, 310, { merchant: "Interac savings", category: null });
+    await link.sync([payment("savings", -310, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" })]);
+    assert.equal((await isOne(own, moved, "payee")).classification_source, "matched_transfer");
+    await world.ask(link.user, "separate_bank_payment_v1", own);
+    for (const _sync of [1, 2]) {
+      const { analytics_class, classification_source } = await world.row(moved);
+      assert.deepEqual([analytics_class, classification_source], ["unknown", source]);
+      assert.deepEqual(await world.totals(link.user), { spending: 310, income: 0 });
+      await link.sync();
+    }
+  }
+});
+
+test("a payee that is left out after another answer lets go of what the user recorded at once", async () => {
+  const [held, other] = [40, 41].map((amount) => payment("checking", amount, { name: "Interac Sam" }));
+  await bank.sync([held, other]);
+  await isOne(await world.record(user, 40, { merchant: "Sam", category: null }), held, "payee");
+  const { id } = await world.row(other);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, id, "transfer_out");
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+  await leaveOutPayee(id);
+  for (const _sync of [1, 2]) {
+    assert.deepEqual(await world.totals(user), { spending: 40, income: 0 });
+    await bank.sync();
+  }
+});
+
+test("of two equal payments, an entry is the one that counts, whichever came first", async () => {
+  for (const isEntryFirst of [true, false]) {
+    const link = await world.connect();
+    const record = () => world.record(link.user, 5, { merchant: "Cafe Nero" });
+    let own = isEntryFirst ? await record() : null;
+    await link.sync([1, 2].map(() => payment("checking", 5, { ...SHOP, name: "Cafe Nero" })));
+    // One of the two was for a friend.
+    const theirs = (await live(link.user)).find((row) => row.id !== own);
+    await world.ask(link.user, "set_transaction_analytics_override_v1", link.user, theirs.id, "unknown");
+    own ??= await record();
+    await link.sync();
+    assert.deepEqual(await world.totals(link.user), { spending: 5, income: 0 }, `the entry first: ${isEntryFirst}`);
+    const row = await world.byId(theirs.id);
+    assert.deepEqual([row.deleted_at, row.analytics_class], [null, "unknown"], "what the user left out stays out");
+  }
+});
+
+test("of two equal payments, the one the user left out because of their entry goes into it", async () => {
+  // Two rides on one day. One was written down, but not where it was.
+  for (const isForPayee of [false, true]) {
+    const link = await world.connect();
+    const rides = [3.1, 3.2, 3.3, 3.4, 3.5].flatMap((fare) => [fare, fare])
+      .map((fare, index) => payment("checking", fare, { name: `Bus ${isForPayee ? index : 7}` }));
+    await link.sync(rides);
+    for (const [index, ride] of rides.entries()) {
+      if (index % 2) continue;
+      const own = await world.record(link.user, ride.amount, { raw_text: "downtown" });
+      await areTwo(own, ride);
+      await (isForPayee ? leaveOutPayee((await world.row(ride)).id, link.user) : leaveOut(ride, link.user));
+      await world.db.query("update public.expenses set merchant = 'Bus' where id = $1", [own]);
+    }
+    await link.sync();
+    assert.deepEqual(await world.totals(link.user), { spending: 2 * 16.5, income: 0 }, `${isForPayee}`);
+  }
 });
 
 test("an account that is connected twice pays once, two accounts that pay the same pay twice", async () => {
@@ -731,9 +1089,12 @@ test("an account that is connected twice pays once, two accounts that pay the sa
     const [one, other] = [first, second].map(() => payment("checking", 4.95, { name: "Monthly fee" }));
     await first.sync([one]);
     await second.sync([other]);
-    await world.ask(first.user, "set_transaction_analytics_override_v1", first.user, (await world.row(one)).id, "unknown");
+    const own = await world.record(first.user, 4.95, { raw_text: "the bank" });
+    await leaveOut(one, first.user);
+    await world.db.query("update public.expenses set merchant = 'Monthly fee' where id = $1", [own]);
+    await second.sync();
     // With one account it is the fee that still counts, with two the one that was left out for this entry.
-    await isOne(await world.record(first.user, 4.95, { merchant: "Monthly fee" }), fees === 1 ? other : one, "payee");
+    await isOne(own, fees === 1 ? other : one, "payee");
     assert.deepEqual(await world.totals(first.user), { spending: fees * 4.95, income: 0 });
   }
 });
@@ -785,6 +1146,33 @@ test("an entry that turns out to be a transfer to another own account does not c
   ]);
   assert.equal((await world.byId(own)).analytics_class, "transfer_out");
   assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+
+  // Recorded after both sides are known it is one too, whatever else has this name.
+  const text = { name: "Online transfer" };
+  const [bought, moved] = [payment("checking", 301, text), payment("checking", 302, text)];
+  await bank.sync([bought, moved, payment("savings", -302, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" })]);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(bought)).id, "consumer_spend");
+  const entry = await world.record(user, 302, { merchant: "Online transfer", category: null });
+  await isOne(entry, moved, "payee");
+  for (const _sync of [1, 2]) {
+    assert.deepEqual(await world.totals(user), { spending: 301, income: 0 });
+    await bank.sync();
+  }
+
+  // The user has said before the bank sent it that this payee's payments count, and
+  // had recorded it before that. It is what they said once the bank no longer
+  // knows what arrived.
+  const early = await world.record(user, 303, { merchant: "Standing order", category: null });
+  const order = { name: "Standing order", label: "TRANSFER_OUT_ACCOUNT_TRANSFER" };
+  const rent = payment("checking", 304, order);
+  await bank.sync([rent]);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(rent)).id, "consumer_spend");
+  const [sent, landed] = [payment("checking", 303, order), payment("savings", -303, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" })];
+  await bank.sync([sent, landed]);
+  await isOne(early, sent, "payee");
+  assert.deepEqual(await world.totals(user), { spending: 301 + 304, income: 0 });
+  await bank.sync([], { modified: [{ ...landed, name: "Cheque", personal_finance_category: null }] });
+  assert.deepEqual(await world.totals(user), { spending: 301 + 304 + 303, income: 303 });
 });
 
 // ── Recurring bills ─────────────────────────────────────────────────────────
@@ -828,6 +1216,18 @@ test("a bill confirmed by hand and its bank payment are one, and undoing either 
   await world.ask(user, "separate_bank_payment_v1", own);
   assert.deepEqual(await occurrence(series), { status: "confirmed", actual_transaction_id: own, amount_cents: 4999 });
   assert.deepEqual(await world.totals(user), { spending: 99.98, income: 0 });
+});
+
+test("a bill confirmed by hand counts as the user has said about its payee", async () => {
+  // The bank calls the rent a transfer. Nothing in the bill says otherwise.
+  const rent = { name: "To landlord", label: "TRANSFER_OUT_ACCOUNT_TRANSFER" };
+  const [first, paid] = [payment("checking", 900, { ...rent, date: daysAgo(40) }), payment("checking", 900, rent)];
+  await bank.sync([first]);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(first)).id, "consumer_spend");
+  const own = await confirm(await bill(900, { merchant: "Rent", category: null }, [paid.transaction_id]), 90000);
+  await bank.sync([paid]);
+  await isOne(own, paid, "bill");
+  assert.deepEqual(await world.totals(user), { spending: 1800, income: 0 });
 });
 
 test("a bill that is not confirmed any more leaves the bank's payment", async () => {
@@ -958,10 +1358,11 @@ test("a bill confirmed by hand is one with its payment also after the user has e
   assert.deepEqual(await world.totals(user), { spending: 102.09, income: 0 });
 });
 
-test("a bill followed on to another bank keeps what the user wrote", async () => {
+/** A bill the user has confirmed by hand, and the bank they have moved to, which has found a series of the same. */
+const followOn = async (fields, says) => {
   await bank.sync();
   const wallet = (await bank.wallet("checking")).id;
-  const old = await bill(49.99, { merchant: "Power", raw_text: "Electricity cabin", category: "cabin", account_id: wallet }, []);
+  const old = await bill(49.99, { merchant: "Power", account_id: wallet, ...fields }, []);
   const own = await confirm(old, 4999, wallet);
   await bank.disconnect();
   const next = await world.connect({ user });
@@ -969,19 +1370,50 @@ test("a bill followed on to another bank keeps what the user wrote", async () =>
   const account = (await next.account("checking")).id;
   await world.db.query("update public.accounts set linked_bank_account_id = null where linked_bank_account_id = $1", [account]);
   await world.db.query("update public.accounts set linked_bank_account_id = $1 where id = $2", [account, wallet]);
-  const paid = payment("checking", 52.1, { label: "RENT_AND_UTILITIES_GAS_AND_ELECTRICITY", name: "OPG 77123" });
+  const paid = payment("checking", 52.1, { name: "OPG 77123", ...says });
   const found = await world.record(user, 52.1, {
     merchant: "OPG", is_recurring: true, date: DUE, account_id: wallet, idempotency_key: `found-${account}`,
     recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: DUE },
     provider_fields: { source: "plaid_recurring_template", bank_account_id: account, transaction_ids: [paid.transaction_id] },
   });
+  /** The two series are one. */
+  const join = async () => {
+    await areTwo(own, paid);
+    await world.db.query("select set_config('request.jwt.claims', '{\"role\":\"service_role\"}', false)");
+    await world.db.query("select public.associate_recurring_series($1, $2, $3, $4)", [
+      user, old, found,
+      JSON.stringify([{ importedTransactionId: (await world.row(paid)).id, canonicalTransactionId: own }]),
+    ]);
+  };
+  return { own, next, paid, join };
+};
+
+test("a bill followed on to another bank counts, although the user has left its payee out", async () => {
+  for (const isLeftOutFirst of [true, false]) {
+    for (const category of ["cabin", null]) {
+      bank = await world.connect();
+      user = bank.user;
+      const { own, next, paid, join } = await followOn({ category }, {});
+      const other = payment("checking", 7, { name: "OPG 77123", date: daysAgo(40) });
+      await next.sync([paid, other]);
+      if (isLeftOutFirst) await leaveOutPayee((await world.row(other)).id);
+      await join();
+      if (!isLeftOutFirst) await leaveOutPayee((await world.row(other)).id);
+      for (const _sync of [1, 2]) {
+        assert.equal((await world.byId(own)).provider_transaction_id, paid.transaction_id);
+        assert.deepEqual(await world.totals(user), { spending: 52.1, income: 0 }, `${category}, ${isLeftOutFirst}`);
+        assert.deepEqual((await world.ask(user, "get_bank_payment_questions_v1")).questions, []);
+        await next.sync();
+      }
+    }
+  }
+});
+
+test("a bill followed on to another bank keeps what the user wrote", async () => {
+  const { own, next, paid, join } = await followOn(
+    { raw_text: "Electricity cabin", category: "cabin" }, { label: "RENT_AND_UTILITIES_GAS_AND_ELECTRICITY" });
   await next.sync([paid]);
-  await areTwo(own, paid);
-  await world.db.query("select set_config('request.jwt.claims', '{\"role\":\"service_role\"}', false)");
-  await world.db.query("select public.associate_recurring_series($1, $2, $3, $4)", [
-    user, old, found,
-    JSON.stringify([{ importedTransactionId: (await world.row(paid)).id, canonicalTransactionId: own }]),
-  ]);
+  await join();
   const words = async () => {
     const row = await world.byId(own);
     return [row.provider_transaction_id, row.merchant, row.raw_text, row.category, row.amount_cents, row.analytics_class];
