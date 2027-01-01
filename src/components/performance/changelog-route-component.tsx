@@ -18,6 +18,7 @@ import {
   Layers,
   Loader2,
   type LucideIcon,
+  Plug,
 } from "lucide-react";
 import { useSearch } from "@tanstack/react-router";
 import { useLocale, useLocalized, useT } from "@/i18n/react";
@@ -29,7 +30,7 @@ interface InProgressItem {
   icon: LucideIcon;
   status: string;
   color: string;
-  cta: { label: string; href: string };
+  cta?: { label: string; href: string };
 }
 
 const inProgressItemsMessages: InProgressItem[] = [
@@ -41,6 +42,13 @@ const inProgressItemsMessages: InProgressItem[] = [
     status: "t:changelog.in_beta_testing",
     color: "from-blue-500/20 to-violet-500/20",
     cta: { label: "t:changelog.try_the_beta", href: "https://dashboard.moneko.io" },
+  },
+  {
+    title: "t:changelog.moneko_mcp",
+    description: "t:changelog.connect_your_ai_assistant_to_moneko",
+    icon: Plug,
+    status: "t:changelog.in_development",
+    color: "from-emerald-500/20 to-teal-500/20",
   },
 ];
 
@@ -1378,19 +1386,21 @@ export function ChangelogRouteComponent() {
                           </p>
                         </div>
 
-                        <Button asChild size="sm">
-                          <a
-                            href={item.cta.href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            {item.cta.label}
-                            <ExternalLink aria-hidden="true" />
-                            <span className="sr-only">
-                              {t("opens_in_a_new_tab")}
-                            </span>
-                          </a>
-                        </Button>
+                        {item.cta && (
+                          <Button asChild size="sm">
+                            <a
+                              href={item.cta.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {item.cta.label}
+                              <ExternalLink aria-hidden="true" />
+                              <span className="sr-only">
+                                {t("opens_in_a_new_tab")}
+                              </span>
+                            </a>
+                          </Button>
+                        )}
                       </div>
                     </Card>
                   </Entrance>
