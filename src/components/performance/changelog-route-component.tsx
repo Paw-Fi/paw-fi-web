@@ -87,6 +87,24 @@ function getChangelogGroups(
 
 const mobileChangelogsMessages: ChangelogEntry[] = [
   {
+    title: "t:changelog.v610_title",
+    date: "2027-01-01",
+    version: "6.1.0",
+    tags: ["t:changelog.bank", "t:changelog.recurring", "t:changelog.notifications"],
+    description: "t:changelog.v610_description",
+    sections: {
+      improvements: [
+        "t:changelog.v610_recurring",
+        "t:changelog.v610_bank",
+        "t:changelog.v610_ai",
+        "t:changelog.v610_year",
+        "t:changelog.v610_notifications",
+        "t:changelog.v610_income",
+      ],
+      fixes: ["t:changelog.v610_fixes"],
+    },
+  },
+  {
     title: "t:changelog.v605_title",
     date: "2026-12-24",
     version: "6.0.5",
@@ -1053,6 +1071,23 @@ const mobileChangelogsMessages: ChangelogEntry[] = [
 ];
 
 const desktopChangelogsMessages: ChangelogEntry[] = [
+  {
+    title: "t:changelog.v610_title",
+    date: "2027-01-01",
+    version: "6.1.0",
+    tags: ["t:changelog.bank", "t:changelog.recurring", "t:changelog.notifications"],
+    description: "t:changelog.v610_description",
+    sections: {
+      improvements: [
+        "t:changelog.v610_recurring",
+        "t:changelog.v610_bank",
+        "t:changelog.v610_ai",
+        "t:changelog.v610_year",
+        "t:changelog.v610_notifications",
+      ],
+      fixes: ["t:changelog.v610_fixes"],
+    },
+  },
   {
     title: "t:changelog.v605_title",
     date: "2026-12-24",
