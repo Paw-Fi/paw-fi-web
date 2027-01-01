@@ -30,13 +30,18 @@ Classify your own question honestly. field is the single unresolved contract fie
 // transaction or instruction is reported instead of silently lost.
 const INTERACTIVE_SOURCE_REVIEW_RULES = `With decision=ready ALWAYS return sourceReview, filled in from the source and answers before the items. transactionCount is how many distinct transactions they describe, whether or not you could express each one. unrepresented lists, verbatim and in their native script, every fragment carrying a financial detail or instruction that no returned field represents: another purchase or payment, a destination, participant, share, schedule, tag, reminder or any other request this contract cannot express. It is empty only when everything is represented. Never shorten it to look complete: a non-empty list sends the input to another reading, it does not fail the request.`;
 
+// A category never withholds a transaction, so its wording is neither asked
+// about nor reported. Everything else beside it still is.
+const INTERACTIVE_UNMATCHED_CATEGORY_RULES = `One matching no label in meaning, or several, becomes other (income: income), not explicit, never asked about or listed in unrepresented.`;
+
 // The first reader's category and wording are the ones saved.
 const INTERACTIVE_WORDING_RULES = `${AI_CATEGORY_POLICY}
-An explicit valid category wins. For an explicitly requested legacy category, carry its exact key and mark category explicit so the server can validate it. If an explicit category is ambiguous, ask.`;
+An explicit valid category wins; a legacy one keeps its exact key, marked explicit. ${INTERACTIVE_UNMATCHED_CATEGORY_RULES}`;
 
-// The second reader's label and wording are never saved, so it gets the rule
-// that matters for agreement and nothing else.
-const INTERACTIVE_CHECK_RULES = `category: return the exact allowed label for the transaction type (context.expenseCategories or context.incomeCategories) that most specifically fits the actual purchase or income source. A category the user explicitly named is carried exactly, including a legacy key, and marked explicit; if it is ambiguous, ask.
+// The second reader's wording is never saved, and its label only where the
+// first has none, so it gets the rule that matters for agreement and nothing
+// else.
+const INTERACTIVE_CHECK_RULES = `category: the exact allowed label for the type (context.expenseCategories or context.incomeCategories) that most specifically fits the actual purchase or income source. One the user named is kept exactly, also a legacy key, marked explicit. ${INTERACTIVE_UNMATCHED_CATEGORY_RULES}
 Omit description and breakdown: the other reader supplies the wording. What they would carry (item names, line items, notes) counts as represented, so never list it in sourceReview.unrepresented. Every other field, including merchant, is still required exactly as instructed.`;
 
 // Sent only when the input has an image.
@@ -49,7 +54,8 @@ const INTERACTIVE_CLOCK_RULES = `The app could not place a transaction's wall-cl
 export interface InteractivePromptOptions {
   hasImage: boolean;
   /**
-   * The second reader: its category label and wording are never saved, so it
+   * The second reader: its wording is never saved, and its category label only
+   * where the user stated one the first reader did not recognize, so it
    * is not sent the rules for writing them.
    */
   slim?: boolean;

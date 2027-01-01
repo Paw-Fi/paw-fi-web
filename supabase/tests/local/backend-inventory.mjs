@@ -179,7 +179,7 @@ export const liveSuites = {
     "plaid-webhook", "plaid-item-control", "sort-bank-payments", "save-expense", "update-expense",
   ],
   "public-table-access.local.mjs": ["households-create-invite", "households-accept-invite", "save-expense"],
-  "ai-logging.local.mjs": ["analyze-expense", "save-transactions-batch", "save-wallet"],
+  "ai-logging.local.mjs": ["analyze-expense", "save-transactions-batch", "save-wallet", "manage-user-categories"],
   "email-import-inbound.local.mjs": [
     "resend-inbound-webhook", "email-import-settings", "email-import-sender-verify", "email-import-review-inspect",
     "email-import-review-submit",

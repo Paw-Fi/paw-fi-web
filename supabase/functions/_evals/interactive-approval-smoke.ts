@@ -73,7 +73,7 @@ const context: InteractiveContext = {
     "fitness",
     "other",
   ],
-  incomeCategories: ["salary", "refunds", "gifts", "other"],
+  incomeCategories: ["salary", "refunds", "gifts", "income"],
   spaces: [
     { id: "personal", name: "Personal", isPortfolio: false, members: [] },
     {
@@ -529,6 +529,45 @@ const addedCases: Case[] = [
         field("payer", (i) => i.payerUserId, "sara"),
       ),
     ),
+  },
+  // A category name that matches nothing is never asked about, never holds
+  // the entry back, and never hides another instruction beside it.
+  {
+    id: "unmatched category",
+    text: "lamp 30, category Blue Folder",
+    check: saved(
+      [30],
+      field("category", (i) => i.category, "other"),
+    ),
+  },
+  {
+    id: "unmatched category ja",
+    text: "ランプ 3000円、カテゴリは「青いフォルダ」",
+    language: "ja",
+    check: saved([3000], currency("JPY")),
+  },
+  {
+    id: "unmatched category ur, income",
+    text: "50 یورو ملے، زمرہ: نیلا فولڈر",
+    language: "ur",
+    check: saved(
+      [50],
+      field("type", (i) => i.type, "income"),
+    ),
+  },
+  {
+    id: "stated category de",
+    text: "Obst 12, Kategorie Lebensmittel",
+    language: "de",
+    check: saved(
+      [12],
+      field("category", (i) => i.category, "groceries"),
+    ),
+  },
+  {
+    id: "unmatched category beside a reminder",
+    text: "lamp 30, category Blue Folder, and remind me to return it on Friday",
+    check: notSilentlyDropped("reminder"),
   },
   {
     id: "no amount",

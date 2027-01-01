@@ -595,12 +595,14 @@ export function validateInteractiveItems(
     const supported = item.type === "income"
       ? supportedCategories?.income
       : supportedCategories?.expense;
-    const explicitSupportedCategory = typeof item.category === "string" &&
-      explicitFields.includes("category") &&
+    // "other" also leaves income unclassified, though the income catalog
+    // offers "income" (Other Income) instead.
+    const supportedCategory = typeof item.category === "string" &&
+      (explicitFields.includes("category") || item.category === "other") &&
       supported?.has(item.category);
     if (
       typeof item.category !== "string" ||
-      (!categories.includes(item.category) && !explicitSupportedCategory)
+      (!categories.includes(item.category) && !supportedCategory)
     ) {
       issue(
         "category",

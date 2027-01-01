@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 //   const stub = await startProviderStub();
 //   const marker = stub.marker();                    // e.g. "QXKTMWRB"
 //   stub.model.script(marker, {
-//     read: (payload) => ({ decision: "ready", items: [...], sourceReview: {...} }),  // interactive reader
+//     read: (payload, body) => ({ decision: "ready", items: [...], sourceReview: {...} }),  // interactive reader
 //     extract: () => [{ type, amount, currency, ... }],                                // add_transactions
 //     review: () => [{ action: "accept", candidate: {...}, reasonCodes: [] }],         // review_email_import
 //     categorize: (transaction, allowed) => "groceries",                               // undefined: the generic one
@@ -115,7 +115,7 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
       !body.generationConfig?.responseSchema && script?.read) {
       const payload = JSON.parse(firstText);
       assert(payload && "source" in payload && "context" in payload, "an interactive reading carries source and context");
-      return { kind: "read", marker, reply: candidate([{ text: JSON.stringify(script.read(payload)) }]) };
+      return { kind: "read", marker, reply: candidate([{ text: JSON.stringify(script.read(payload, body)) }]) };
     }
     return null;
   }

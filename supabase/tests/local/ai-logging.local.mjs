@@ -13,7 +13,7 @@ import { startProviderStub } from "./provider-stub.mjs";
 // is reachable. Stored rows are read back by SQL.
 //
 // Endpoints: "analyze-expense" (interactive JSON and SSE, legacy JSON and SSE),
-// "save-transactions-batch", "save-wallet".
+// "save-transactions-batch", "save-wallet", "manage-user-categories".
 
 let stub;
 before(async () => { stub = await startProviderStub(); });
@@ -25,6 +25,8 @@ after(async () => {
 const today = new Date().toISOString().slice(0, 10);
 const rowsOf = (userId) => sqlJson(`select type, amount_cents, currency, account_id, household_id
   from public.expenses where user_id = ${literal(userId)} and deleted_at is null order by amount_cents`);
+const categoriesOf = async (userId) => (await sqlJson(`select category from public.expenses
+  where user_id = ${literal(userId)} and deleted_at is null`)).map(({ category }) => category);
 const wallet = async (who, currency, name) =>
   (await ok(who, "save-wallet", { name, currency, openingBalanceCents: 0 })).data;
 
@@ -141,6 +143,70 @@ test("ai-logging: an Arabic capture whose readings claim a currency the source n
   assert.equal(reply.body.code, "AI_CLARIFICATION_FAILED");
   assert(readsFor(marker) >= 2);
   assert.deepEqual(await rowsOf(user.id), []);
+});
+
+test("ai-logging: readings that only name different categories never block or ask; the entry is saved once, unclassified or by the user's own rule", { timeout: 180_000 }, async () => {
+  const user = await actor();
+  const marker = stub.marker();
+  // The second reader is not asked to write a description, so its request
+  // does not offer the field. Both readers hold on to their own category.
+  const isSecond = (body) => !JSON.stringify(body.systemInstruction).includes('\\"description\\"?');
+  const expense = (category) => [{ type: "expense", amount: 64.5, category, explicitFields: ["amount", "category"] }];
+  stub.model.script(marker, {
+    read: (payload, body) => reading(expense(isSecond(body) ? "shopping" : "groceries"))(payload),
+  });
+  const body = capture(user, { text: `خریداری 64.50 ${marker}`, currency: "EUR" });
+
+  const reply = await ok(user, "analyze-expense", body);
+  assert.equal(readsFor(marker), 4, "two readings and one second look each, and no question");
+  assert.equal(reply.data.requireCorrection, false);
+  assert.deepEqual(reply.data.items.map(({ amount, currency, category }) => [amount, currency, category]), [[64.5, "EUR", "other"]]);
+  assert.deepEqual(await rowsOf(user.id), [], "analysis alone stores nothing");
+
+  // The user's own rules lead both labels to one category: that one is used.
+  for (const fromCategory of ["groceries", "shopping"]) {
+    await ok(user, "manage-user-categories", { action: "save_rule", transactionType: "expense", fromCategory, toCategory: "household" });
+  }
+  const ruled = await ok(user, "analyze-expense", body);
+  assert.deepEqual(ruled.data.items.map(({ category }) => category), ["household"]);
+
+  const batch = batchOf(ruled.data.items);
+  await ok(user, "save-transactions-batch", batch);
+  const replay = await ok(user, "save-transactions-batch", batch);
+  assert.deepEqual(replay.results.map(({ duplicateKind }) => duplicateKind), ["request"]);
+  assert.deepEqual(await rowsOf(user.id), [{ type: "expense", amount_cents: 6450, currency: "EUR", account_id: null, household_id: null }]);
+  assert.deepEqual(await categoriesOf(user.id), ["household"]);
+  assert.deepEqual(unscripted(marker), []);
+});
+
+test("ai-logging: income whose named category matches nothing is saved unclassified, but never on amounts the readings disagree on", { timeout: 180_000 }, async () => {
+  const user = await actor();
+  // The income catalog the server sends offers "income", not "other".
+  const income = (amount) => (payload) => {
+    assert(!payload.context.incomeCategories.includes("other"));
+    return {
+      decision: "ready",
+      items: [{ type: "income", amount, category: "other", explicitFields: ["type", "amount"] }],
+      sourceReview: { transactionCount: 1, unrepresented: [] },
+    };
+  };
+  const marker = stub.marker();
+  stub.model.script(marker, { read: income(50) });
+  const reply = await ok(user, "analyze-expense", capture(user, { text: `５０ユーロ受け取った、カテゴリは「青いフォルダ」 ${marker}`, currency: "EUR" }));
+  assert.equal(readsFor(marker), 2);
+  assert.equal(reply.data.requireCorrection, false);
+  await ok(user, "save-transactions-batch", batchOf(reply.data.items));
+  assert.deepEqual(await rowsOf(user.id), [{ type: "income", amount_cents: 5000, currency: "EUR", account_id: null, household_id: null }]);
+  assert.deepEqual(await categoriesOf(user.id), ["other"]);
+
+  // The same wording with an amount that changes from reading to reading.
+  const disputed = stub.marker();
+  let amount = 50;
+  stub.model.script(disputed, { read: (payload) => income(amount++)(payload) });
+  const held = await call(user, "analyze-expense", capture(user, { text: `５０ユーロ受け取った、カテゴリは「青いフォルダ」 ${disputed}`, currency: "EUR" }));
+  assert(held.status === 503 || held.body?.data?.requireCorrection === true, held.text.slice(0, 300));
+  assert.deepEqual(held.body?.data?.items ?? [], []);
+  assert.equal((await rowsOf(user.id)).length, 1, "nothing was added");
 });
 
 test("ai-logging: a capture naming a Space the caller does not belong to yields no Space transaction, and its save is refused", { timeout: 180_000 }, async (t) => {

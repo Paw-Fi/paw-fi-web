@@ -15,6 +15,7 @@ import {
   interactiveTiming,
   runInteractiveTransactionAnalysis,
 } from "../shared/interactive-transaction-analysis.ts";
+import { mergeAllowedCategories } from "../shared/user-categories.ts";
 
 // Interactive analysis reads every entry twice, in parallel, with the same
 // fast model, and saves only what both readings agree on. The slower model
@@ -384,6 +385,566 @@ Deno.test("quorum: a category blocks only when both readings say the user stated
   assertEquals(feedbackAt(contested.calls, 2)?.disagreement, ["category"]);
   assertEquals(items(contested.result)[0].category, "groceries");
 });
+
+const named = (category: string, overrides: Record<string, unknown> = {}) =>
+  item({
+    category,
+    explicitFields: ["amount", "merchant", "category"],
+    ...overrides,
+  });
+const asksCategory = asks({
+  question: "أي فئة؟",
+  choices: ["البقالة", "المطاعم"],
+  field: "category",
+});
+
+Deno.test("contested category: readings that only keep naming different categories are saved unclassified, without a question", async () => {
+  const script = {
+    [FIRST]: ready(named("groceries")),
+    [SECOND]: ready(named("restaurants")),
+  };
+  // Also once the user has answered something else, and with the setting
+  // that lets other disagreements be asked about.
+  for (const answers of [[], [{ question: "متى؟", answer: "اليوم" }]]) {
+    const { result, models, calls } = await analyze(script, {
+      request: { version: 1, answers },
+      askWhenReadingsDisagree: true,
+    });
+    assertEquals(models(), [FIRST, SECOND, FIRST, SECOND]);
+    assertEquals(feedbackAt(calls, 2)?.disagreement, ["category"]);
+    assertEquals(result.requireCorrection, false);
+    assertEquals(result.approvalPath, "quorum_category_contested");
+    const [saved] = items(result);
+    assertEquals(
+      [saved.type, saved.amount, saved.currency, saved.date, saved.merchant],
+      ["expense", 1234.5, "EUR", "2026-12-10", "كارفور"],
+    );
+    // Neither label is the user's word, so neither is kept or marked as it.
+    assertEquals(saved.category, "other");
+    assertEquals(saved.explicitFields, ["amount", "merchant"]);
+  }
+  // Whichever reading is the first one, the outcome is the same.
+  const swapped = await analyze({
+    [FIRST]: script[SECOND],
+    [SECOND]: script[FIRST],
+  });
+  assertEquals(items(swapped.result)[0].category, "other");
+});
+
+Deno.test("contested category: a second look that fails, has no time left, asks about the category or names an unknown one never blocks", async () => {
+  const unusable: Array<[string, Reply]> = [
+    ["provider failure", providerError(503)],
+    ["question", asksCategory],
+    // Its evidence is not in the source, so it could not be shown.
+    ["ungrounded question", { ...asksCategory, evidence: { source: "text", quote: "x" } }],
+    ["unknown category", ready(named("presents"))],
+  ];
+  for (const [name, reply] of unusable) {
+    for (const both of [false, true]) {
+      const { result, models } = await analyze({
+        [FIRST]: { attempts: [ready(named("groceries")), reply] },
+        [SECOND]: both
+          ? { attempts: [ready(named("restaurants")), reply] }
+          : ready(named("restaurants")),
+      });
+      assertEquals(models(), [FIRST, SECOND, FIRST, SECOND], name);
+      assertEquals(result.requireCorrection, false, name);
+      assertEquals(items(result)[0].category, "other", name);
+      assertEquals(items(result)[0].amount, 1234.5, name);
+    }
+  }
+  const late = await analyze(
+    { [FIRST]: ready(named("groceries")), [SECOND]: ready(named("restaurants")) },
+    { timing: { deadlineAt: Date.now() + 500 } },
+  );
+  assertEquals(late.models(), [FIRST, SECOND]);
+  assertEquals(items(late.result)[0].category, "other");
+});
+
+Deno.test("contested category: a second look that questions anything else still decides as before", async () => {
+  // It is unsure about the amount: the user is asked.
+  const asked = await analyze({
+    [FIRST]: { attempts: [ready(named("groceries")), asks()] },
+    [SECOND]: ready(named("restaurants")),
+  });
+  assertEquals(asked.result.requireCorrection, true);
+  assertEquals(items(asked.result), []);
+  // It reports a detail nothing represents, also asks for a wallet, or
+  // cannot be recorded for another reason: nothing is saved.
+  for (const reply of [
+    {
+      ...ready(named("groceries")),
+      sourceReview: { transactionCount: 2, unrepresented: ["٥ قهوة"] },
+    },
+    { ...asksCategory, asksForDestination: true },
+    ready(named("presents", { amount: -1 })),
+  ]) {
+    const { promise } = analysis({
+      [FIRST]: { attempts: [ready(named("groceries")), reply] },
+      [SECOND]: ready(named("restaurants")),
+    });
+    await assertRejects(() => promise, InteractiveClarificationError);
+  }
+});
+
+Deno.test("contested category: only the contested item changes; categories both readings agree on are kept, in any order", async () => {
+  const coffee = (category: string) => named(category, { amount: 5, merchant: "مقهى" });
+  // Same amount, so only the category tells these two apart.
+  const book = named("shopping", { amount: 5, merchant: "مكتبة" });
+  const inferred = item({ amount: 9, category: "restaurants" });
+  const shopping = {
+    ...context,
+    expenseCategories: [...context.expenseCategories, "shopping"],
+  };
+  const { result } = await analyze(
+    {
+      [FIRST]: ready(coffee("groceries"), book, inferred),
+      [SECOND]: ready(book, inferred, coffee("restaurants")),
+    },
+    { context: shopping },
+  );
+  assertEquals(
+    items(result).map((entry) => [entry.amount, entry.merchant, entry.category]),
+    [
+      [5, "مقهى", "other"],
+      [5, "مكتبة", "shopping"],
+      [9, "كارفور", "restaurants"],
+    ],
+  );
+  assertEquals(
+    items(result).map((entry) =>
+      (entry.explicitFields as string[]).includes("category"),
+    ),
+    [false, true, false],
+  );
+  // With equal amounts, the merchant tells which items belong together.
+  const book2 = (category: string) => named(category, { amount: 5, merchant: "مكتبة" });
+  const crossed = await analyze(
+    {
+      [FIRST]: ready(coffee("groceries"), book2("shopping")),
+      [SECOND]: ready(coffee("shopping"), book2("restaurants")),
+    },
+    { context: shopping },
+  );
+  assertEquals(
+    items(crossed.result).map((entry) => entry.category),
+    ["other", "other"],
+  );
+  // A merchant missing from both is not a shared one: the category tells.
+  const unnamed = (category: string) =>
+    named(category, { amount: 5, merchant: null, explicitFields: ["amount", "category"] });
+  const gaps = await analyze(
+    {
+      [FIRST]: ready(unnamed("groceries"), book2("shopping"), named("groceries", { amount: 9 })),
+      [SECOND]: ready(coffee("groceries"), unnamed("shopping"), named("restaurants", { amount: 9 })),
+    },
+    { context: shopping },
+  );
+  assertEquals(
+    items(gaps.result).map((entry) => entry.category),
+    ["groceries", "shopping", "other"],
+  );
+  // Several contested items do not block each other.
+  const several = await analyze({
+    [FIRST]: ready(named("groceries"), coffee("groceries")),
+    [SECOND]: ready(named("restaurants"), coffee("other")),
+  });
+  assertEquals(
+    items(several.result).map((entry) => [entry.amount, entry.category]),
+    [[1234.5, "other"], [5, "other"]],
+  );
+});
+
+Deno.test("contested category: an unusable category never hides what else a second look changed", async () => {
+  const unknown = (overrides: Record<string, unknown> = {}) =>
+    named("presents", overrides);
+  const changed: Array<[string, unknown]> = [
+    ["amount", ready(unknown({ amount: 1.5 }))],
+    [
+      "currency",
+      ready(unknown({
+        currency: "USD",
+        explicitFields: ["amount", "merchant", "category", "currency"],
+      })),
+    ],
+    // The label of the other type is what makes its category unusable.
+    ["type", ready(named("groceries", { type: "income" }))],
+    ["item count", ready(unknown(), item({ amount: 20 }))],
+    [
+      "unrepresented instruction",
+      {
+        ...ready(unknown()),
+        sourceReview: { transactionCount: 1, unrepresented: ["قسمة مع سارة"] },
+      },
+    ],
+  ];
+  for (const [name, reply] of changed) {
+    for (const slot of [FIRST, SECOND]) {
+      const other = slot === FIRST ? SECOND : FIRST;
+      const { promise } = analysis({
+        [slot]: { attempts: [ready(named("groceries")), reply] },
+        [other]: ready(named("restaurants")),
+      });
+      await assertRejects(() => promise, InteractiveClarificationError, undefined, `${name}, ${slot}`);
+    }
+  }
+  // Both move to another amount: that is the amount they agree on.
+  const moved = await analyze({
+    [FIRST]: { attempts: [ready(named("groceries")), ready(unknown({ amount: 1.5 }))] },
+    [SECOND]: { attempts: [ready(named("restaurants")), ready(unknown({ amount: 1.5 }))] },
+  });
+  assertEquals(items(moved.result).map((entry) => [entry.amount, entry.category]), [[1.5, "other"]]);
+  // They swap a disputed amount: still disputed.
+  const crossed = analysis({
+    [FIRST]: {
+      attempts: [
+        ready(named("groceries", { amount: 15 })),
+        ready(named("groceries", { amount: 1.5 })),
+      ],
+    },
+    [SECOND]: {
+      attempts: [
+        ready(named("restaurants", { amount: 1.5 })),
+        ready(unknown({ amount: 15 })),
+      ],
+    },
+  });
+  await assertRejects(() => crossed.promise, InteractiveClarificationError);
+});
+
+Deno.test("contested category: an unusable label never makes the other reading's label win, whichever reader names it", async () => {
+  const unknown = ready(named("presents"));
+  for (const [left, right] of [
+    ["groceries", "restaurants"],
+    ["restaurants", "groceries"],
+  ]) {
+    for (const slot of [FIRST, SECOND]) {
+      const other = slot === FIRST ? SECOND : FIRST;
+      // It names one on its second look only, or on both.
+      for (const attempts of [[ready(named(left)), unknown], [unknown]]) {
+        const { result } = await analyze({
+          [slot]: { attempts },
+          [other]: ready(named(right)),
+        });
+        assertEquals(result.requireCorrection, false);
+        const [saved] = items(result);
+        assertEquals([saved.amount, saved.category], [1234.5, "other"]);
+        assertEquals(saved.explicitFields, ["amount", "merchant"]);
+      }
+    }
+  }
+});
+
+Deno.test("quorum: a category the server cannot use gets a second look, then leaves the entry unclassified instead of failing it", async () => {
+  const unknown = ready(named("presents"));
+  const repaired = await analyze({
+    [FIRST]: { attempts: [unknown, ready(named("restaurants"))] },
+    [SECOND]: ready(named("restaurants")),
+  });
+  assertEquals(repaired.models(), [FIRST, SECOND, FIRST]);
+  assertEquals(items(repaired.result)[0].category, "restaurants");
+  const never = await analyze({ [FIRST]: unknown, [SECOND]: unknown });
+  assertEquals(never.models(), [FIRST, SECOND, FIRST, SECOND]);
+  const [saved] = items(never.result);
+  assertEquals([saved.amount, saved.category], [1234.5, "other"]);
+  assertEquals((saved.explicitFields as string[]).includes("category"), false);
+  // Without an unclassified category to fall back to, it fails as before.
+  const { promise } = analysis(
+    { [FIRST]: unknown, [SECOND]: unknown },
+    { context: { ...context, expenseCategories: ["groceries"] } },
+  );
+  await assertRejects(() => promise, InteractiveClarificationError);
+});
+
+Deno.test("category question: it is looked at again before it is ever shown, and the entry is saved once both readings return it", async () => {
+  const unmatched = ready(item({ category: "other" }));
+  for (const askers of [[FIRST], [SECOND], [FIRST, SECOND]]) {
+    const script = Object.fromEntries(
+      [FIRST, SECOND].map((slot) => [
+        slot,
+        askers.includes(slot) ? { attempts: [asksCategory, unmatched] } : unmatched,
+      ]),
+    );
+    const { result, models, calls } = await analyze(script);
+    assertEquals(models(), [FIRST, SECOND, ...askers]);
+    const notes = JSON.stringify(feedbackAt(calls, 2)?.notes);
+    assertEquals(notes.includes("asked about the category"), true);
+    assertEquals(result.requireCorrection, false);
+    assertEquals(result.approvalPath, "quorum_second_look");
+    assertEquals(
+      items(result).map((entry) => [entry.amount, entry.category]),
+      [[1234.5, "other"]],
+    );
+  }
+});
+
+Deno.test("category question: nothing is saved on one reading, and doubt about anything else is still asked about or refused", async () => {
+  const entry = ready(item({ category: "other" }));
+  // A reading that never returns the transaction leaves its amount read once.
+  for (const script of [
+    { [FIRST]: asksCategory, [SECOND]: entry },
+    { [FIRST]: entry, [SECOND]: asksCategory },
+    { [FIRST]: asksCategory, [SECOND]: asksCategory },
+  ]) {
+    const { result, models } = await analyze(script);
+    assertEquals(models().length > 2, true);
+    assertEquals(result.requireCorrection, true);
+    assertEquals(items(result), []);
+  }
+  // The second look turns to the amount: that is what the user is asked.
+  const amount = await analyze({
+    [FIRST]: { attempts: [asksCategory, asks()] },
+    [SECOND]: entry,
+  });
+  assertEquals((amount.result.correction as Record<string, unknown>).question, asks().question);
+  // The other reading asks about the amount from the start.
+  const beside = await analyze({
+    [FIRST]: { attempts: [asksCategory, entry] },
+    [SECOND]: asks(),
+  });
+  assertEquals((beside.result.correction as Record<string, unknown>).question, asks().question);
+  for (const second of [
+    ready(item({ category: "other", amount: 12345 })),
+    ready(item({ category: "other" }), item({ amount: 20 })),
+    { ...entry, sourceReview: { transactionCount: 1, unrepresented: ["قسمة مع سارة"] } },
+  ]) {
+    const { promise } = analysis({
+      [FIRST]: { attempts: [asksCategory, second] },
+      [SECOND]: entry,
+    });
+    await assertRejects(() => promise, InteractiveClarificationError);
+  }
+});
+
+Deno.test("category question: when its second look fails it is still the reader's answer, not a failure", async () => {
+  const failing = { attempts: [asksCategory, providerError(503)] };
+  for (const script of [
+    { [FIRST]: failing, [SECOND]: ready(item()) },
+    { [FIRST]: ready(item()), [SECOND]: failing },
+    { [FIRST]: failing, [SECOND]: failing },
+  ]) {
+    const { result } = await analyze(script);
+    assertEquals(result.requireCorrection, true);
+    assertEquals(items(result), []);
+    assertEquals((result.correction as Record<string, unknown>).question, asksCategory.question);
+  }
+  // A question about the amount always goes first, also when the category is
+  // asked about again.
+  for (const category of [failing, asksCategory]) {
+    for (const script of [
+      { [FIRST]: category, [SECOND]: asks() },
+      { [FIRST]: asks(), [SECOND]: category },
+    ]) {
+      const { result } = await analyze(script);
+      assertEquals((result.correction as Record<string, unknown>).question, asks().question);
+    }
+  }
+});
+
+Deno.test("unmatched category: when no second look replaces it, the reading still counts for everything else", async () => {
+  const unknown = (overrides: Record<string, unknown> = {}) =>
+    ready(named("presents", overrides));
+  for (const slot of [FIRST, SECOND]) {
+    const other = slot === FIRST ? SECOND : FIRST;
+    for (const then of [providerError(503), asksCategory]) {
+      const { result } = await analyze({
+        [slot]: { attempts: [unknown(), then] },
+        [other]: ready(named("restaurants")),
+      });
+      assertEquals(result.requireCorrection, false);
+      assertEquals(
+        items(result).map((entry) => [entry.amount, entry.category]),
+        [[1234.5, "other"]],
+      );
+      // Only what both readings returned: any other difference, and any
+      // instruction left over, still holds it back.
+      for (const first of [
+        unknown({ amount: 20 }),
+        unknown({ type: "income" }),
+        unknown({ date: "2026-12-09", explicitFields: ["amount", "merchant", "category", "date"] }),
+        unknown({ transactionTime: "08:00:00", explicitFields: ["amount", "merchant", "category", "transactionTime"] }),
+        unknown({ currency: "USD", explicitFields: ["amount", "merchant", "category", "currency"] }),
+        { ...unknown(), sourceReview: { transactionCount: 1, unrepresented: ["قسمة مع سارة"] } },
+      ]) {
+        const { promise } = analysis({
+          [slot]: { attempts: [first, then] },
+          [other]: ready(named("restaurants")),
+        });
+        // Nothing is saved: it fails or, where the reader asked, asks.
+        const held = await promise.catch((error) => error);
+        assert(
+          held instanceof InteractiveClarificationError ||
+            (held.requireCorrection === true && held.items.length === 0),
+        );
+      }
+    }
+  }
+});
+
+// The catalog the server really builds: income offers "income" (Other
+// Income), and "other" is only supported there.
+const catalog = (hidden: string[] = []) => {
+  const merged = mergeAllowedCategories({
+    customCategories: [],
+    hiddenCategories: hidden.map((category_name) => ({
+      category_name,
+      transaction_type: "income" as const,
+    })),
+  });
+  return {
+    context: {
+      ...context,
+      expenseCategories: merged.expenseCategories,
+      incomeCategories: merged.incomeCategories,
+    },
+    categoryContext: { ...merged, preferences: [], remaps: [] },
+  };
+};
+
+Deno.test("unmatched category: income and expense are saved unclassified under the real catalog, whoever could not match it", async () => {
+  assertEquals(catalog().context.incomeCategories.includes("other"), false);
+  for (const [type, general, hidden] of [
+    ["expense", "other", []],
+    ["income", "income", []],
+    ["income", "other", []],
+    ["income", "other", ["income"]],
+  ] as Array<[string, string, string[]]>) {
+    const entry = (category: string, explicit: boolean) =>
+      item({
+        type,
+        category,
+        explicitFields: ["amount", "merchant", ...(explicit ? ["category"] : [])],
+      });
+    const first = await analyze(
+      { [FIRST]: ready(entry(general, false)), [SECOND]: ready(entry(general, false)) },
+      catalog(hidden),
+    );
+    assertEquals(first.models(), [FIRST, SECOND]);
+    assertEquals(
+      items(first.result).map((saved) => [saved.type, saved.amount, saved.category]),
+      [[type, 1234.5, general]],
+    );
+    // A label outside the catalog, called stated or not, by one or both.
+    for (const explicit of [false, true]) {
+      for (const unknown of [[FIRST], [SECOND], [FIRST, SECOND]]) {
+        const { result } = await analyze(
+          Object.fromEntries(
+            [FIRST, SECOND].map((slot) => [
+              slot,
+              ready(entry(unknown.includes(slot) ? "هدايا" : general, explicit && unknown.includes(slot))),
+            ]),
+          ),
+          catalog(hidden),
+        );
+        assertEquals(result.requireCorrection, false);
+        const [saved] = items(result);
+        assertEquals([saved.type, saved.amount], [type, 1234.5]);
+        assert([general, "other"].includes(String(saved.category)), String(saved.category));
+      }
+    }
+    // The amount still has to be agreed.
+    const { promise } = analysis(
+      {
+        [FIRST]: ready(entry(general, false)),
+        [SECOND]: ready({ ...entry(general, false), amount: 20 }),
+      },
+      catalog(hidden),
+    );
+    await assertRejects(() => promise, InteractiveClarificationError);
+  }
+});
+
+Deno.test("unmatched category: one the user stated and only one reading recognized is kept, whichever reading that is", async () => {
+  const unmatched = (overrides: Record<string, unknown> = {}) =>
+    item({ category: "other", ...overrides });
+  const readings = [
+    [named("restaurants"), unmatched({ amount: 5, merchant: "مقهى" }), unmatched({ amount: 5, merchant: "مكتبة" })],
+    [unmatched({ amount: 5, merchant: "مكتبة" }), unmatched(), named("groceries", { amount: 5, merchant: "مقهى" })],
+  ];
+  for (const [first, second] of [readings, [...readings].reverse()]) {
+    const { result, models } = await analyze({
+      [FIRST]: ready(...first),
+      [SECOND]: ready(...second),
+    });
+    assertEquals(models(), [FIRST, SECOND]);
+    assertEquals(
+      Object.fromEntries(items(result).map((entry) => [entry.merchant, entry.category])),
+      { "كارفور": "restaurants", "مقهى": "groceries", "مكتبة": "other" },
+    );
+  }
+  // Equal entries nothing tells apart: a category is never put on a guess.
+  for (const merchant of [null, "كشك"]) {
+    const same = (category: string, explicit: boolean) =>
+      item({
+        amount: 5,
+        merchant,
+        category,
+        explicitFields: ["amount", ...(explicit ? ["category"] : [])],
+      });
+    const { result } = await analyze({
+      [FIRST]: ready(same("other", false), same("other", false)),
+      [SECOND]: ready(same("restaurants", true), same("other", false)),
+    });
+    assertEquals(
+      items(result).map((entry) => [entry.category, entry.explicitFields]),
+      [["other", ["amount"]], ["other", ["amount"]]],
+    );
+  }
+  // One merchant written in two ways is still the one entry it can be.
+  const spelled = await analyze({
+    [FIRST]: ready(unmatched()),
+    [SECOND]: ready(named("restaurants", { merchant: "Carrefour" })),
+  });
+  assertEquals(items(spelled.result)[0].category, "restaurants");
+  // One that was only inferred does not replace the first reading's.
+  const inferred = await analyze({
+    [FIRST]: ready(unmatched()),
+    [SECOND]: ready(item({ category: "restaurants" })),
+  });
+  assertEquals(items(inferred.result)[0].category, "other");
+});
+
+Deno.test("category question: without time for a second look the first one is the last", async () => {
+  const timing = { deadlineAt: Date.now() + 500 };
+  const asked = await analyze(
+    { [FIRST]: asksCategory, [SECOND]: ready(item()) },
+    { timing },
+  );
+  assertEquals(asked.models(), [FIRST, SECOND]);
+  assertEquals(asked.result.requireCorrection, true);
+  const unknown = await analyze(
+    { [FIRST]: ready(named("presents")), [SECOND]: ready(named("presents")) },
+    { timing },
+  );
+  assertEquals(unknown.models(), [FIRST, SECOND]);
+  assertEquals(items(unknown.result)[0].category, "other");
+  // An amount they read differently is still not saved.
+  const { promise } = analysis(
+    {
+      [FIRST]: ready(named("presents")),
+      [SECOND]: ready(named("presents", { amount: 20 })),
+    },
+    { timing },
+  );
+  await assertRejects(() => promise);
+});
+
+for (const [name, change, fields] of differences) {
+  Deno.test(`contested category: a different ${name} beside it is still never saved`, async () => {
+    const explicit = (change.explicitFields ?? ["amount", "merchant"]) as string[];
+    const { promise, calls } = analysis({
+      [FIRST]: ready(named("groceries")),
+      [SECOND]: ready(
+        named("restaurants", {
+          ...change,
+          explicitFields: [...explicit, "category"],
+        }),
+      ),
+    });
+    await assertRejects(() => promise, InteractiveClarificationError);
+    assertEquals(feedbackAt(calls, 2)?.disagreement, [...fields, "category"]);
+  });
+}
 
 Deno.test("quorum: naming the caller as payer of a personal entry is the default, not a disagreement", async () => {
   // The log that prompted this: one reading spelled out that the user paid.

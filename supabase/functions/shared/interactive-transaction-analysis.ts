@@ -4,6 +4,7 @@ import {
   getVertexAiConfigFromEnv,
 } from "./vertex-ai-chat.ts";
 import { GEMINI_FALLBACK_MODEL, GEMINI_FAST_MODEL } from "./gemini-models.ts";
+import { isGenericAiCategory } from "./ai-category-policy.ts";
 import { runWithTimeout } from "./async-timeout.ts";
 import { buildAiResponseLanguageInstruction } from "./ai-response-language.ts";
 import { normalizeAudioContentType } from "./audio-source.ts";
@@ -104,7 +105,9 @@ export const INTERACTIVE_ANALYSIS_REVISION = "quorum-4";
  * reading sees the other. Each passes the same server validation and the two
  * are then compared as structured data.
  *
- * - Saved: both readings agree on every saved financial field.
+ * - Saved: both readings agree on every saved financial field. A category
+ *   they still read differently never withholds the transaction: it is
+ *   resolved from the user's own choices, else left unclassified.
  * - Asked: both need the user's input, or one still does after a second look.
  * - Otherwise nothing is returned and the request fails retryably.
  *
@@ -155,7 +158,7 @@ export function interactiveTiming(source: InteractiveSource): InteractiveTiming 
 export interface InteractiveCompletionOptions {
   /** Cancels this call only (the completion's own signal still applies). */
   signal?: AbortSignal;
-  /** The second reading: its category label and wording are never saved. */
+  /** The second reading, which is not asked for wording. */
   slim?: boolean;
   /** Diagnostics only: the payload carries server feedback. */
   hinted?: boolean;
@@ -317,9 +320,13 @@ export async function runInteractiveTransactionAnalysis(
   // Apply only server-loaded user choices, once, to the agreed reading.
   // Automatic history is deliberately not an authority in this path.
   const { categoryContext, categoryResolver } = params;
-  const agreed = decision.primary.outcome.items;
-  const items =
-    categoryContext && categoryResolver
+  const resolveCategories = async (readItems: InteractiveItem[]) => {
+    const agreed = readItems.map((item) =>
+      item.category === UNUSABLE_CATEGORY
+        ? { ...withoutStatedCategory(item), category: "other" }
+        : item,
+    );
+    return categoryContext && categoryResolver
       ? await resolveInteractiveCategories(
           agreed,
           categoryContext,
@@ -338,6 +345,15 @@ export async function runInteractiveTransactionAnalysis(
           });
           return { ...item, category };
         });
+  };
+  const agreed = decision.primary.outcome.items;
+  const items = decision.contested
+    ? await resolveContestedCategories(
+        agreed,
+        decision.contested,
+        resolveCategories,
+      )
+    : await resolveCategories(agreed);
   return {
     success: true,
     interactiveVersion: 1,
@@ -474,9 +490,18 @@ type UnusableNote = keyof typeof FEEDBACK_NOTES;
 
 type ReadingOutcome =
   | ReadyOutcome
-  | { kind: "ask"; question: InteractiveQuestion }
+  | { kind: "ask"; question: InteractiveQuestion; isCategory?: boolean }
   | { kind: "conflict"; issue: InteractiveIssue }
-  | { kind: "unusable"; notes: UnusableNote[]; issues: InteractiveIssue[] };
+  | {
+      kind: "unusable";
+      notes: UnusableNote[];
+      issues: InteractiveIssue[];
+      /**
+       * Only its category is worth another look: what the reading counts as
+       * when none replaces it.
+       */
+      otherwise?: ReadingOutcome;
+    };
 
 interface Reading {
   /** Which of the two readings this is. */
@@ -496,6 +521,11 @@ type QuorumDecision =
       kind: "approve";
       primary: ReadyReading;
       path: string;
+      /**
+       * By item, the other reading's category where both call theirs stated
+       * and differ: neither is the user's word.
+       */
+      contested?: ReadonlyMap<number, string>;
     }
   | { kind: "ask"; question: InteractiveQuestion }
   | { kind: "conflict"; issue: InteractiveIssue }
@@ -545,7 +575,9 @@ function disputedValues(item: InteractiveItem): Record<string, unknown> {
 /**
  * A dispute the user can settle in one question: a different number of
  * transactions, or one transaction whose differing fields are all ones the
- * user can choose between. Anything else is not asked.
+ * user can choose between. Anything else is not asked. A category is never
+ * part of it: it needs no answer and must not keep the question from being
+ * asked.
  */
 function disputeBetween(
   left: ReadyOutcome,
@@ -560,7 +592,9 @@ function disputeBetween(
     };
   }
   const differing = left.items.map((item, index) =>
-    differingFields(item, right.items[index], context),
+    differingFields(item, right.items[index], context).filter(
+      (field) => field !== "category",
+    ),
   );
   const positions = differing.flatMap((fields, index) =>
     fields.length ? [index] : [],
@@ -599,6 +633,8 @@ const FEEDBACK_NOTES = {
     "A reading asked without exactly one question and 2-4 distinct choices.",
   question_destination:
     "A reading asked the user about a wallet or Space. That is never allowed: use the app selections and explicit source instructions.",
+  question_category:
+    "A reading asked about the category. That is never needed: return the general category when the named one cannot be matched, and settle everything else from the source.",
   question_ungrounded:
     "A reading asked a question that the original source and accepted answers do not ground.",
   source_review:
@@ -623,7 +659,9 @@ function feedbackField(field: string): string {
 /**
  * One reading after the server's own checks: validated transactions, a
  * question that may be shown, a destination conflict the server words itself,
- * or nothing usable.
+ * or nothing usable. A category alone is worth another look, never a question
+ * or a failure: `otherwise` holds the reading with that category marked
+ * unusable, and everything else in it checked as usual.
  */
 function interpretReading(
   raw: unknown,
@@ -641,6 +679,17 @@ function interpretReading(
       return unusable("question_format");
     }
     const question = eligibleQuestion(result, params);
+    // A question about the category is shown only when no later look returns
+    // the transaction: until both readings supply it, nothing confirms its
+    // amount.
+    if (question && asksOnlyForCategory(raw)) {
+      return {
+        kind: "unusable",
+        notes: ["question_category"],
+        issues: [],
+        otherwise: { kind: "ask", question, isCategory: true },
+      };
+    }
     if (question) return { kind: "ask", question };
     const destination =
       result.asksForDestination !== false ||
@@ -651,27 +700,73 @@ function interpretReading(
     );
   }
   if (result.decision !== "ready") return unusable("decision");
-  const validated = validateInteractiveItems(result.items, params.context, {
-    expense: params.categoryContext?.supportedExpenseSet,
-    income: params.categoryContext?.supportedIncomeSet,
-  });
-  const conflict = validated.issues.find(
-    (issue) => issue.code === "destination_conflict" && issue.conflict,
-  );
-  if (conflict) return { kind: "conflict", issue: conflict };
-  if (validated.issues.length) return unusable("validation", validated.issues);
-  // A reading that reports another transaction, or a detail it could not
-  // represent, has not accounted for the source.
-  const review = objectValue(result.sourceReview);
-  if (
-    review.transactionCount !== validated.items.length ||
-    !Array.isArray(review.unrepresented) ||
-    review.unrepresented.some(
-      (entry) => typeof entry === "string" && entry.trim().length > 0,
+  const validate = (items: unknown) =>
+    validateInteractiveItems(items, params.context, {
+      expense: params.categoryContext?.supportedExpenseSet,
+      income: params.categoryContext?.supportedIncomeSet,
+    });
+  const checked = (
+    validated: ReturnType<typeof validateInteractiveItems>,
+  ): ReadingOutcome => {
+    const conflict = validated.issues.find(
+      (issue) => issue.code === "destination_conflict" && issue.conflict,
+    );
+    if (conflict) return { kind: "conflict", issue: conflict };
+    if (validated.issues.length) {
+      return unusable("validation", validated.issues);
+    }
+    // A reading that reports another transaction, or a detail it could not
+    // represent, has not accounted for the source.
+    const review = objectValue(result.sourceReview);
+    if (
+      review.transactionCount !== validated.items.length ||
+      !Array.isArray(review.unrepresented) ||
+      review.unrepresented.some(
+        (entry) => typeof entry === "string" && entry.trim().length > 0,
+      )
     )
-  )
-    return unusable("source_review");
-  return { kind: "ready", items: validated.items };
+      return unusable("source_review");
+    return { kind: "ready", items: validated.items };
+  };
+  const validated = validate(result.items);
+  const { issues } = validated;
+  if (!issues.length || issues.some((issue) => issue.field !== "category")) {
+    return checked(validated);
+  }
+  const affected = new Set(issues.map((issue) => issue.itemIndex));
+  const unclassified = validate(
+    (result.items as InteractiveItem[]).map((item, index) =>
+      affected.has(index) ? { ...item, category: "other" } : item,
+    ),
+  );
+  unclassified.items.forEach((item, index) => {
+    if (affected.has(index)) item.category = UNUSABLE_CATEGORY;
+  });
+  return {
+    kind: "unusable",
+    notes: ["validation"],
+    issues,
+    otherwise: checked(unclassified),
+  };
+}
+
+/** What a reading counts as once no other look can replace it. */
+function finalOutcome(outcome: ReadingOutcome): ReadingOutcome {
+  return (outcome.kind === "unusable" && outcome.otherwise) || outcome;
+}
+
+/**
+ * Stands for a category the server cannot use while readings are compared, so
+ * one called stated still contradicts another stated one. Never returned.
+ */
+const UNUSABLE_CATEGORY = "";
+
+/** The item with its category as an inferred one, not the user's word. */
+function withoutStatedCategory(item: InteractiveItem): InteractiveItem {
+  return {
+    ...item,
+    explicitFields: item.explicitFields.filter((field) => field !== "category"),
+  };
 }
 
 function splitKey(value: unknown): unknown {
@@ -746,12 +841,126 @@ function differingFields(
   // one comes from the first reading and is then resolved from the user's
   // own choices. Only a category both readings say the user stated, and
   // read differently, is a disagreement about an instruction.
-  const stated = (item: InteractiveItem) =>
-    item.explicitFields.includes("category");
-  if (left.category !== right.category && stated(left) && stated(right)) {
+  if (
+    left.category !== right.category &&
+    statesCategory(left) &&
+    statesCategory(right)
+  ) {
     fields.push("category");
   }
   return fields;
+}
+
+/**
+ * When two readings differ in nothing but categories both call stated: the
+ * other reading's category by item. Null when anything else differs. Items
+ * are paired by merchant first and then on the same category, so one that
+ * both readings agree on is never taken for a contested one, in whatever
+ * order they are listed.
+ */
+function contestedCategories(
+  left: ReadyOutcome,
+  right: ReadyOutcome,
+  context: InteractiveContext,
+): Map<number, string> | null {
+  if (left.items.length !== right.items.length) return null;
+  const differing = (item: InteractiveItem, other: InteractiveItem) =>
+    differingFields(item, other, context);
+  const open = [...right.items];
+  const pairs = new Map<number, InteractiveItem>();
+  const pairWhere = (
+    matches: (item: InteractiveItem, other: InteractiveItem) => boolean,
+  ) =>
+    left.items.forEach((item, index) => {
+      if (pairs.has(index)) return;
+      const match = open.findIndex((other) => matches(item, other));
+      if (match >= 0) pairs.set(index, open.splice(match, 1)[0]);
+    });
+  for (const isSameMerchant of [true, false]) {
+    const comparable = (item: InteractiveItem, other: InteractiveItem) =>
+      !isSameMerchant ||
+      (item.merchant != null && item.merchant === other.merchant);
+    pairWhere(
+      (item, other) =>
+        comparable(item, other) &&
+        item.category === other.category &&
+        !differing(item, other).length,
+    );
+    pairWhere(
+      (item, other) =>
+        comparable(item, other) && !differing(item, other).length,
+    );
+    pairWhere(
+      (item, other) =>
+        comparable(item, other) &&
+        differing(item, other).every((field) => field === "category"),
+    );
+  }
+  if (open.length) return null;
+  return new Map(
+    [...pairs].flatMap(([index, other]) =>
+      differing(left.items[index], other).length
+        ? [[index, other.category] as const]
+        : [],
+    ),
+  );
+}
+
+const statesCategory = (item: InteractiveItem) =>
+  item.explicitFields.includes("category");
+
+/** No category of its own: the general one, or one the server cannot use. */
+const isUnclassified = (item: InteractiveItem) =>
+  item.category === UNUSABLE_CATEGORY ||
+  isGenericAiCategory(item.category) ||
+  (item.type === "income" && item.category === "income");
+
+/**
+ * The first reading's items are saved. Where it found no category and the
+ * other reading recognized one the user stated, that one is kept: which
+ * reader recognized it must not matter. Only where it is certain which item
+ * the category belongs to.
+ */
+function withRecognizedCategories(
+  primary: ReadyReading,
+  partner: ReadyReading,
+  context: InteractiveContext,
+): ReadyReading {
+  /** The one entry equal to this item; the merchant tells equal ones apart. */
+  const onlyMatch = (item: InteractiveItem, entries: InteractiveItem[]) => {
+    const equal = entries.filter(
+      (entry) => !differingFields(item, entry, context).length,
+    );
+    const matches =
+      equal.length > 1
+        ? equal.filter((entry) => entry.merchant === item.merchant)
+        : equal;
+    return matches.length === 1 ? matches[0] : null;
+  };
+  const items = primary.outcome.items.map((item) => {
+    if (!isUnclassified(item) || statesCategory(item)) return item;
+    const other =
+      onlyMatch(item, primary.outcome.items) &&
+      onlyMatch(item, partner.outcome.items);
+    return other && statesCategory(other) && !isUnclassified(other)
+      ? {
+          ...item,
+          category: other.category,
+          explicitFields: [...item.explicitFields, "category"],
+        }
+      : item;
+  });
+  return { ...primary, outcome: { kind: "ready", items } };
+}
+
+/** A reading without transactions, whose one open point is the category. */
+function asksOnlyForCategory(raw: unknown): boolean {
+  const result = objectValue(raw);
+  return (
+    result.decision === "correction" &&
+    result.field === "category" &&
+    result.asksForDestination === false
+  );
 }
 
 type ReadingComparison =
@@ -959,6 +1168,22 @@ function readToQuorum(
             }
             pending.delete(slot);
             failures.delete(slot);
+            const previous = readings.get(slot);
+            // The category is settled without the user, so a second look
+            // that only asks about it leaves the slot's first transactions.
+            if (
+              options.secondLook &&
+              previous &&
+              finalOutcome(previous.outcome).kind === "ready" &&
+              asksOnlyForCategory(raw)
+            ) {
+              diagnose({
+                stage: "reading",
+                outcome: "category_open",
+                fields: ["category"],
+              });
+              return;
+            }
             record({
               slot,
               model: options.model,
@@ -1050,7 +1275,7 @@ function readToQuorum(
       }
       return {
         kind: "approve",
-        primary,
+        primary: withRecognizedCategories(primary, partner, context),
         path: hintedRead
           ? "quorum_second_look"
           : [primary, partner].some(
@@ -1075,12 +1300,16 @@ function readToQuorum(
           JSON.stringify(conflicts[1].conflict)
       )
         return { kind: "conflict", issue: conflicts[0] };
-      for (const reading of askers) {
-        if (reading.outcome.kind === "ask") {
-          return { kind: "ask", question: reading.outcome.question };
-        }
-      }
-      return { kind: "conflict", issue: conflicts[0] };
+      // One about the category never takes the place of any other.
+      const asked = askers.flatMap(({ outcome }) =>
+        outcome.kind === "ask" ? [outcome] : [],
+      );
+      const shown =
+        asked.find((outcome) => !outcome.isCategory) ??
+        (conflicts.length ? null : asked[0]);
+      return shown
+        ? { kind: "ask", question: shown.question }
+        : { kind: "conflict", issue: conflicts[0] };
     };
 
     /**
@@ -1102,8 +1331,8 @@ function readToQuorum(
 
     /** Every attempt has settled without a supported decision. */
     const conclude = () => {
-      const responded = ordered();
-      const askers = responded.filter(needsInput);
+      let responded = ordered();
+      let askers = responded.filter(needsInput);
       const everyoneAnswered = responded.length === slots.length;
       if (
         !hintedRead &&
@@ -1131,12 +1360,41 @@ function readToQuorum(
         }
         return;
       }
-      if (askers.length === 1 && everyoneAnswered) {
+      // No other look follows: a reading held back only for its category now
+      // counts as what it otherwise is, and is compared like any other.
+      for (const reading of responded) {
+        const outcome = finalOutcome(reading.outcome);
+        readings.set(reading.slot, { ...reading, outcome });
+      }
+      const approved = approval();
+      if (approved) return finish(() => resolve(approved));
+      responded = ordered();
+      askers = responded.filter(needsInput);
+      if (askers.length && everyoneAnswered) {
         return finish(() => resolve(question(askers)));
+      }
+      const [left, right] = responded;
+      // Every financial field is agreed and only a category is not: that
+      // never withholds the transaction or asks the user.
+      if (everyoneAnswered && isReady(left) && isReady(right)) {
+        const contested = contestedCategories(
+          left.outcome,
+          right.outcome,
+          context,
+        );
+        if (contested) {
+          return finish(() =>
+            resolve({
+              kind: "approve",
+              primary: withRecognizedCategories(left, right, context),
+              path: "quorum_category_contested",
+              contested,
+            }),
+          );
+        }
       }
       // Two usable readings that still differ after their second look on a
       // value the user can settle: the user is asked, nothing is saved.
-      const [left, right] = responded;
       // The app echoes only question and answer text, so a dispute question
       // cannot be recognised in answers: none is asked once answers exist,
       // which also means the same dispute is never asked twice.
@@ -1242,6 +1500,37 @@ function readToQuorum(
     for (const slot of slots) start(slot, { model: INTERACTIVE_READER_MODEL });
   });
 }
+
+/**
+ * The categories when both readings call one stated and name different ones.
+ * Each of the two labels is resolved like any inferred one. When the user's
+ * preferences and rules lead both to the same category, that is the answer;
+ * otherwise neither label is reliable and the item stays unclassified.
+ */
+async function resolveContestedCategories(
+  items: InteractiveItem[],
+  contested: ReadonlyMap<number, string>,
+  resolve: (items: InteractiveItem[]) => Promise<InteractiveItem[]>,
+): Promise<InteractiveItem[]> {
+  const inferred = items.map((item, index) =>
+    contested.has(index) ? withoutStatedCategory(item) : item,
+  );
+  const [resolved, alternatives] = await Promise.all([
+    resolve(inferred),
+    resolve(
+      inferred.map((item, index) => ({
+        ...item,
+        category: contested.get(index) ?? item.category,
+      })),
+    ),
+  ]);
+  return resolved.map((item, index) =>
+    contested.has(index) && item.category !== alternatives[index].category
+      ? { ...item, category: "other" }
+      : item,
+  );
+}
+
 /**
  * Resolver-on precedence for extracted items. A category the user stated is
  * left alone, as before. Otherwise a learned preference in the item's own

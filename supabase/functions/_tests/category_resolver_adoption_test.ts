@@ -1022,6 +1022,8 @@ const proposal = (fields: Record<string, unknown> = {}) => ({
 
 async function interactive(params: {
   items: Array<Record<string, unknown>>;
+  /** What the second reader returns, when it is not the same. */
+  second?: Array<Record<string, unknown>>;
   ctx?: Partial<CategoryContext>;
   session?: CategoryResolverSession | null;
 }) {
@@ -1034,15 +1036,13 @@ async function interactive(params: {
     categoryResolver: params.session,
     // Two independent readers return the same reading; the server then
     // resolves the category of what they agreed on.
-    complete: (phase) => {
+    complete: (phase, _model, _payload, options) => {
       phases.push(phase);
+      const items = (options?.slim && params.second) || params.items;
       return Promise.resolve({
         decision: "ready",
-        sourceReview: {
-          transactionCount: params.items.length,
-          unrepresented: [],
-        },
-        items: params.items,
+        sourceReview: { transactionCount: items.length, unrepresented: [] },
+        items,
       });
     },
   });
@@ -1132,6 +1132,103 @@ test("interactive on: a category the user stated is never overridden and reads n
   assertEquals(result.categories, ["other"]);
   assertEquals(result.overrides, []);
   assertEquals(db.queries.length, before);
+});
+
+// Two readings that each say the user stated a category, and name different
+// ones: the same precedence decides, and neither label is favoured.
+const contested = (fields: Record<string, unknown> = {}) => {
+  const both = (category: string) =>
+    proposal({ category, explicitFields: ["merchant", "category"], ...fields });
+  return { items: [both("restaurants")], second: [both("groceries")] };
+};
+
+test("interactive, contested category: the user's own choices decide, resolver on and off", async () => {
+  const taxi = "taxi & ride apps";
+  const choices: Array<[string, Row[], Row[], Partial<CategoryContext>, string]> = [
+    ["remembered description", [], [], { confirmedPreferences: [remembered("dinner", taxi)] }, taxi],
+    ["rules leading both to one", [], [rule("restaurants", taxi), rule("groceries", taxi)], {}, taxi],
+    ["a rule from one label to the other", [], [rule("restaurants", "groceries")], {}, "groceries"],
+    ["a rule for one label only", [], [rule("restaurants", taxi)], {}, "other"],
+    ["nothing", [], [], {}, "other"],
+  ];
+  for (const [name, preferences, rules, ctx, expected] of choices) {
+    const session = await openSession(fakeDb({ preferences, rules }));
+    const on = await interactive({ ...contested(), ctx, session });
+    assertEquals(on.categories, [expected], `on: ${name}`);
+    // deno-lint-ignore no-explicit-any
+    const off = await interactive({ ...contested(), ctx: { ...ctx, remaps: rules as any } });
+    assertEquals(off.categories, [expected], `off: ${name}`);
+  }
+});
+
+test("interactive on, contested category: a learned preference of the item's own Space decides, without further reads per label", async () => {
+  const preferences = [
+    ...learned({ merchant: "Sakura", category: "coffee & tea", household: SPACE }),
+    ...learned({ merchant: "Sakura", category: "taxi & ride apps" }),
+  ];
+  const db = fakeDb({ preferences });
+  const shared = await interactive({
+    ...contested({ spaceId: SPACE, explicitFields: ["merchant", "category", "spaceId"] }),
+    session: await openSession(db),
+  });
+  assertEquals(shared.categories, ["coffee & tea"]);
+  // Rules once and this Space's preferences once, for both labels.
+  assertEquals(db.queries.length, 2);
+  assertEquals(db.evidenceCalls().length, 0);
+  const personal = await interactive({
+    ...contested(),
+    session: await openSession(fakeDb({ preferences })),
+  });
+  assertEquals(personal.categories, ["taxi & ride apps"]);
+});
+
+test("interactive, contested category: with an unusable label on either side the user's own choices still decide", async () => {
+  const both = (category: string) =>
+    [proposal({ category, explicitFields: ["merchant", "category"] })];
+  const preferences = learned({ merchant: "Sakura", category: "coffee & tea" });
+  for (const [first, second] of [
+    ["no such label", "groceries"],
+    ["groceries", "no such label"],
+    ["no such label", "no such label"],
+  ]) {
+    const readings = { items: both(first), second: both(second) };
+    const on = await interactive({ ...readings, session: await openSession(fakeDb({ preferences })) });
+    assertEquals(on.categories, ["coffee & tea"], `on: ${first}, ${second}`);
+    const off = await interactive({
+      ...readings,
+      ctx: { confirmedPreferences: [remembered("dinner", "taxi & ride apps")] },
+    });
+    assertEquals(off.categories, ["taxi & ride apps"], `off: ${first}, ${second}`);
+    const none = await interactive({ ...readings, session: await openSession(fakeDb({})) });
+    assertEquals(none.categories, ["other"], `none: ${first}, ${second}`);
+  }
+});
+
+test("interactive, contested category: preferences never replace a category both readings agree the user stated", async () => {
+  const agreed = proposal({
+    amount: 9,
+    description: "ramen",
+    category: "other",
+    explicitFields: ["merchant", "category"],
+  });
+  const { items, second } = contested();
+  for (const session of [
+    null,
+    await openSession(fakeDb({ preferences: learned({ merchant: "Sakura", category: "coffee & tea" }) })),
+  ]) {
+    const result = await interactive({
+      items: [...items, agreed],
+      second: [agreed, ...second],
+      ctx: {
+        confirmedPreferences: [
+          remembered("ramen", "groceries"),
+          remembered("dinner", "coffee & tea"),
+        ],
+      },
+      session,
+    });
+    assertEquals(result.categories, ["coffee & tea", "other"]);
+  }
 });
 
 test("interactive on: each item uses only the preferences of its own verified Space", async () => {

@@ -192,6 +192,22 @@ Deno.test(
 );
 
 Deno.test(
+  "contract: neither reader asks about or reports a category name it cannot match",
+  () => {
+    for (const slim of [false, true]) {
+      const line = interactiveReaderInstructions({ hasImage: false, slim })
+        .split("\n")
+        .find((entry) => entry.includes("One matching no label in meaning"));
+      assert(line?.includes("becomes other (income: income), not explicit"));
+      assert(line?.includes("never asked about"));
+      assert(line?.includes("listed in unrepresented"));
+      // Nothing else in the same rules still tells it to ask.
+      assertEquals(line?.includes("ambiguous, ask"), false);
+    }
+  },
+);
+
+Deno.test(
   "fixture: the same receipt, read under that contract, is saved from agreeing readings",
   async () => {
     const { result, calls } = await run(RECEIPT, {
@@ -529,6 +545,74 @@ Deno.test("precision: after an answer, readings that still differ fail instead o
   );
   assert(error instanceof InteractiveClarificationError);
   assertEquals(calls.some((call) => call.phase === "confirm"), false);
+});
+
+// A category both readings call stated and read differently is settled without
+// the user. Beside another disagreement it must not keep that one from being
+// asked, and it is never part of the question.
+const withCategory = (category: string, overrides: Record<string, unknown> = {}) => {
+  const { explicitFields = ["amount", "merchant"], ...rest } = overrides;
+  return item({
+    amount: 15,
+    category,
+    explicitFields: [...(explicitFields as string[]), "category"],
+    ...rest,
+  });
+};
+for (const [field, left, right] of [
+  ["amount", {}, { amount: 1.5 }],
+  ["type", {}, { type: "income" }],
+  [
+    "currency",
+    { currency: "EUR", explicitFields: stated },
+    { currency: "USD", explicitFields: stated },
+  ],
+  ["date", {}, { date: "2026-12-19", explicitFields: ["amount", "merchant", "date"] }],
+  [
+    "transactionTime",
+    { transactionTime: "08:00:00", explicitFields: ["amount", "merchant", "transactionTime"] },
+    { transactionTime: "20:00:00", explicitFields: ["amount", "merchant", "transactionTime"] },
+  ],
+] as Array<[string, Record<string, unknown>, Record<string, unknown>]>) {
+  Deno.test(`contested category: a disputed ${field} beside it is asked about, and only that`, async () => {
+    const { result, calls } = await run(FIFTEEN, {
+      first: [ready(withCategory("groceries", left))],
+      second: [ready(withCategory(field === "type" ? "refund" : "shopping", right))],
+      confirm: [question({ field, evidence: { source: "text", quote: "15" } })],
+    });
+    assertEquals(disputeOf(calls)?.fields, [field]);
+    assertEquals(JSON.stringify(disputeOf(calls)).includes("category"), false);
+    assertEquals(result?.requireCorrection, true);
+    assertEquals(result?.items, []);
+  });
+}
+
+Deno.test("contested category: once the disputed amount is answered, the entry is saved although the category is still contested", async () => {
+  const { result, calls } = await run(
+    FIFTEEN,
+    {
+      first: [ready(withCategory("groceries"))],
+      second: [ready(withCategory("shopping"))],
+    },
+    { answers: [{ question: "¿Cuánto pagaste en Mercadona?", answer: "15 €" }] },
+  );
+  assertEquals(slots(calls), ["first", "second", "first", "second"]);
+  assertEquals(result?.requireCorrection, false);
+  const [saved] = result?.items as Array<Record<string, unknown>>;
+  assertEquals([saved.amount, saved.category], [15, "other"]);
+});
+
+Deno.test("contested category: another item's disputed amount is still asked about", async () => {
+  const { result, calls } = await run(FIFTEEN, {
+    first: [ready(withCategory("groceries"), item({ amount: 9 }))],
+    second: [ready(withCategory("shopping"), item({ amount: 90 }))],
+    confirm: [question({ evidence: { source: "text", quote: "15" } })],
+  });
+  assertEquals(
+    [disputeOf(calls)?.itemIndex, disputeOf(calls)?.fields],
+    [1, ["amount"]],
+  );
+  assertEquals(result?.requireCorrection, true);
 });
 
 Deno.test("timeout: a question that runs out of time is reported as a timeout, not as a failed check", async () => {
